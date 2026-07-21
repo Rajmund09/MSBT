@@ -85,3 +85,37 @@ exports.updateSeasonStatus = async (req, res) => {
     handleControllerError(req, res, err, 'Update season status');
   }
 };
+
+exports.deleteSeason = async (req, res) => {
+  const { id } = req.params;
+
+  try {
+    const existing = await db.get('SELECT * FROM seasons WHERE id = ?', [id]);
+    if (!existing) {
+      return res.status(404).json({ error: 'Season not found' });
+    }
+
+    // Begin transaction for safety, though node-sqlite3 handles sequential execution
+    await db.run('BEGIN TRANSACTION');
+
+    // Delete related entries and payments
+    await db.run('DELETE FROM payments WHERE season_id = ?', [id]);
+    await db.run('DELETE FROM entries WHERE season_id = ?', [id]);
+    
+    // Delete the season itself
+    await db.run('DELETE FROM seasons WHERE id = ?', [id]);
+
+    // Audit log
+    await db.run(
+      'INSERT INTO audit_logs (id, user_id, action, target_table, target_id, details, ip_address) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [genId('audit'), req.user.id, 'DELETE_SEASON', 'seasons', id, `Deleted season '${existing.name}' and all its associated entries and payments.`, req.ip]
+    );
+
+    await db.run('COMMIT');
+
+    res.json({ message: 'Season and all associated data deleted successfully' });
+  } catch (err) {
+    await db.run('ROLLBACK').catch(() => {});
+    handleControllerError(req, res, err, 'Delete season');
+  }
+};
