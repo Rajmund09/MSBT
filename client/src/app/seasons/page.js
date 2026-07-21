@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { CalendarDays, Plus, Archive } from "lucide-react";
+import { CalendarDays, Plus, Archive, Trash2 } from "lucide-react";
 import { api } from "@/utils/api";
 import { useToast } from "@/components/ui/Toast";
 import Modal from "@/components/ui/Modal";
@@ -67,7 +67,7 @@ function SeasonForm({ onSubmit, loading }) {
   );
 }
 
-function SeasonCard({ season, onStatusChange, index }) {
+function SeasonCard({ season, onStatusChange, onDelete, index }) {
   const config = STATUS_CONFIG[season.status] || STATUS_CONFIG.Closed;
 
   return (
@@ -112,34 +112,42 @@ function SeasonCard({ season, onStatusChange, index }) {
       </div>
 
       {/* Actions */}
-      {season.status !== "Archived" && (
-        <div className="flex gap-2 mt-1">
-          {season.status === "Active" && (
-            <button
-              onClick={() => onStatusChange(season, "Closed")}
-              className="flex-1 h-10 rounded-xl text-[11px] font-mono uppercase tracking-widest border border-yellow-500/20 text-yellow-400/70 hover:text-yellow-400 active:text-yellow-400 hover:bg-yellow-500/10 transition-all"
-            >
-              Close Season
-            </button>
-          )}
-          {season.status === "Closed" && (
-            <>
+      <div className="flex gap-2 mt-1">
+        {season.status !== "Archived" && (
+          <>
+            {season.status === "Active" && (
               <button
-                onClick={() => onStatusChange(season, "Active")}
-                className="flex-1 h-10 rounded-xl text-[11px] font-mono uppercase tracking-widest border border-green-500/20 text-green-400/70 hover:text-green-400 active:text-green-400 hover:bg-green-500/10 transition-all"
+                onClick={() => onStatusChange(season, "Closed")}
+                className="flex-1 h-10 rounded-xl text-[11px] font-mono uppercase tracking-widest border border-yellow-500/20 text-yellow-400/70 hover:text-yellow-400 active:text-yellow-400 hover:bg-yellow-500/10 transition-all"
               >
-                Re-Activate
+                Close Season
               </button>
-              <button
-                onClick={() => onStatusChange(season, "Archived")}
-                className="h-10 px-4 rounded-xl text-[11px] font-mono uppercase tracking-widest border border-white/10 text-white/30 hover:text-white/60 active:text-white/60 hover:bg-white/5 transition-all flex items-center"
-              >
-                <Archive size={13} />
-              </button>
-            </>
-          )}
-        </div>
-      )}
+            )}
+            {season.status === "Closed" && (
+              <>
+                <button
+                  onClick={() => onStatusChange(season, "Active")}
+                  className="flex-1 h-10 rounded-xl text-[11px] font-mono uppercase tracking-widest border border-green-500/20 text-green-400/70 hover:text-green-400 active:text-green-400 hover:bg-green-500/10 transition-all"
+                >
+                  Re-Activate
+                </button>
+                <button
+                  onClick={() => onStatusChange(season, "Archived")}
+                  className="h-10 px-4 rounded-xl text-[11px] font-mono uppercase tracking-widest border border-white/10 text-white/30 hover:text-white/60 active:text-white/60 hover:bg-white/5 transition-all flex items-center"
+                >
+                  <Archive size={13} />
+                </button>
+              </>
+            )}
+          </>
+        )}
+        <button
+          onClick={() => onDelete(season)}
+          className="h-10 px-4 rounded-xl text-[11px] font-mono uppercase tracking-widest border border-red-500/20 text-red-400/70 hover:text-red-400 active:text-red-400 hover:bg-red-500/10 transition-all flex items-center"
+        >
+          <Trash2 size={13} />
+        </button>
+      </div>
     </motion.div>
   );
 }
@@ -151,6 +159,7 @@ export default function Seasons() {
   const [submitting, setSubmitting] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [statusTarget, setStatusTarget] = useState(null); // { season, newStatus }
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const checkPerm = usePermission();
 
   const fetchSeasons = useCallback(async () => {
@@ -190,6 +199,18 @@ export default function Seasons() {
       await fetchSeasons();
     } catch (err) {
       toast(err.message || "Failed to update season", "error");
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    try {
+      await api.deleteSeason(deleteTarget.id);
+      toast("Season and all associated data deleted successfully", "success");
+      setDeleteTarget(null);
+      await fetchSeasons();
+    } catch (err) {
+      toast(err.message || "Failed to delete season", "error");
     }
   };
 
@@ -238,6 +259,11 @@ export default function Seasons() {
                   setStatusTarget({ season, newStatus });
                 }
               }}
+              onDelete={(season) => {
+                if (checkPerm('seasons', 'delete')) {
+                  setDeleteTarget(season);
+                }
+              }}
             />
           ))}
         </div>
@@ -254,6 +280,16 @@ export default function Seasons() {
         title={`${statusTarget?.newStatus} Season?`}
         message={confirmMsg}
         confirmLabel={statusTarget?.newStatus || "Confirm"}
+      />
+
+      <ConfirmDialog
+        isOpen={!!deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDelete}
+        title="Delete Season?"
+        message={`WARNING: This will permanently delete "${deleteTarget?.name}" and ALL associated data (entries, payments, etc.) from the site. This action cannot be undone.`}
+        confirmLabel="Delete Everything"
+        isDestructive={true}
       />
     </motion.main>
   );
