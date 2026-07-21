@@ -30,7 +30,7 @@ export default function PixelTransition() {
     
     const startTime = startTimeRef.current;
     
-    const duration = 1000; // 1.0 seconds for a smoother, faster wipe
+    const duration = 1200; // 1.0 seconds for a smoother, faster wipe
     
     const width = window.innerWidth;
     const height = window.innerHeight;
