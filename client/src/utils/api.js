@@ -110,6 +110,7 @@ export const api = {
   getSeasons: () => get('/api/seasons'),
   createSeason: (body) => post('/api/seasons', body),
   updateSeasonStatus: (id, body) => put(`/api/seasons/${id}/status`, body),
+  deleteSeason: (id) => del(`/api/seasons/${id}`),
 
   // Entries
   getEntries: (params) => get('/api/entries', params),
