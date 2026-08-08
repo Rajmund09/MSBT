@@ -95,6 +95,15 @@ export default function Billing() {
         scale: 2,
         backgroundColor: "#fff",
         useCORS: true,
+        windowWidth: 1024,
+        onclone: (clonedDoc) => {
+          const clonedEl = clonedDoc.getElementById('bill-print-area');
+          if (clonedEl) {
+            clonedEl.style.width = '800px';
+            clonedEl.style.maxWidth = 'none';
+            clonedEl.style.margin = '0 auto';
+          }
+        }
       });
       const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
       const imgWidth = 210;
@@ -306,13 +315,13 @@ export default function Billing() {
               </div>
 
               {/* Signature */}
-              <div className="mt-10 sm:mt-16 pt-6 border-t border-[#e5e7eb] flex flex-col sm:flex-row justify-between items-start sm:items-end gap-6 sm:gap-0">
+              <div className="mt-10 sm:mt-16 pt-6 border-t border-[#e5e7eb] flex flex-row justify-between items-end">
                 <div>
-                  <div className="w-32 border-b border-[#9ca3af] mb-1" />
+                  <div className="w-24 sm:w-32 border-b border-[#9ca3af] mb-1" />
                   <div className="text-[10px] text-[#9ca3af] uppercase tracking-widest">Customer Signature</div>
                 </div>
-                <div className="sm:text-right flex flex-col sm:items-end gap-1">
-                  <div className="h-12 w-32 relative my-1 flex sm:justify-end justify-start">
+                <div className="text-right flex flex-col items-end gap-1">
+                  <div className="h-12 w-24 sm:w-32 relative my-1 flex justify-end">
                     <img src="/signature.png" alt="Authorised Signature" className="h-full object-contain" />
                   </div>
                   <div className="text-[10px] text-[#9ca3af] uppercase tracking-widest">Authorised Signature</div>
