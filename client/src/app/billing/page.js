@@ -236,8 +236,8 @@ export default function Billing() {
               {billData.entries.length > 0 && (
                 <div className="mb-6 sm:mb-8">
                   <div className="text-[10px] uppercase tracking-widest text-[#9ca3af] mb-3">Services Rendered</div>
-                  <div className="overflow-x-auto -mx-4 sm:mx-0">
-                    <table className="w-full text-xs min-w-[480px] sm:min-w-0">
+                  <div className="overflow-x-auto -mx-4 sm:mx-0 px-4 sm:px-0">
+                    <table className="w-full text-[10px] sm:text-xs">
                       <thead>
                         <tr className="border-b border-[#e5e7eb]">
                           <th className="text-left py-2 font-mono uppercase tracking-wider text-[#9ca3af]">Type</th>
@@ -269,8 +269,8 @@ export default function Billing() {
               {billData.payments.length > 0 && (
                 <div className="mb-6 sm:mb-8">
                   <div className="text-[10px] uppercase tracking-widest text-[#9ca3af] mb-3">Payments Received</div>
-                  <div className="overflow-x-auto -mx-4 sm:mx-0">
-                    <table className="w-full text-xs min-w-[320px] sm:min-w-0">
+                  <div className="overflow-x-auto -mx-4 sm:mx-0 px-4 sm:px-0">
+                    <table className="w-full text-[10px] sm:text-xs">
                       <thead>
                         <tr className="border-b border-[#e5e7eb]">
                           <th className="text-left py-2 font-mono uppercase tracking-wider text-[#9ca3af]">Date</th>
