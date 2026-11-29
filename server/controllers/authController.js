@@ -1,7 +1,7 @@
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const db = require('../config/db');
-const { JWT_SECRET } = require('../middleware/auth');
+const { JWT_SECRET, invalidateUserAuthCache } = require('../middleware/auth');
 const { handleControllerError } = require('../utils/errorHandler');
 
 const genId = (prefix = 'id') => `${prefix}-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
@@ -140,6 +140,7 @@ exports.updateUser = async (req, res) => {
       'UPDATE users SET role = ?, full_name = ?, phone = ?, status = ?, permissions = ?, profile_photo = ? WHERE id = ?',
       [role || user.role, fullName || user.full_name, phone || user.phone, status || user.status, permsStr, photo, id]
     );
+    invalidateUserAuthCache(id);
 
     await db.run(
       'INSERT INTO audit_logs (id, user_id, action, target_table, target_id, details, ip_address) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -162,6 +163,7 @@ exports.deleteUser = async (req, res) => {
     if (!user) return res.status(404).json({ error: 'User not found' });
 
     await db.run('UPDATE users SET status = ? WHERE id = ?', ['suspended', id]);
+    invalidateUserAuthCache(id);
 
     await db.run(
       'INSERT INTO audit_logs (id, user_id, action, target_table, target_id, details, ip_address) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -188,6 +190,7 @@ exports.hardDeleteUser = async (req, res) => {
     await db.run('UPDATE trips SET driver_user_id = NULL WHERE driver_user_id = ?', [id]).catch(() => {});
     await db.run('UPDATE trips SET created_by = NULL WHERE created_by = ?', [id]).catch(() => {});
     await db.run('DELETE FROM users WHERE id = ?', [id]);
+    invalidateUserAuthCache(id);
 
     await db.run(
       'INSERT INTO audit_logs (id, user_id, action, target_table, target_id, details, ip_address) VALUES (?, ?, ?, ?, ?, ?, ?)',

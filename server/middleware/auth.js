@@ -3,6 +3,32 @@ const db = require('../config/db');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'msbt-super-secure-jwt-key-2026';
 
+// Short-lived per-process auth status/permission cache to avoid redundant Supabase RTTs
+// during parallel page-load bursts, immediately invalidated on user updates/suspensions.
+const AUTH_CACHE_TTL_MS = 2500;
+const authUserCache = new Map();
+
+function invalidateUserAuthCache(userId) {
+  if (userId) authUserCache.delete(String(userId));
+  else authUserCache.clear();
+}
+
+async function getVerifiedUserRecord(userId) {
+  const key = String(userId);
+  const now = Date.now();
+  const cached = authUserCache.get(key);
+  if (cached && cached.expiresAt > now) {
+    return cached.record;
+  }
+
+  const record = await db.get('SELECT status, permissions FROM users WHERE id = ?', [userId]);
+  if (authUserCache.size > 250) {
+    authUserCache.clear();
+  }
+  authUserCache.set(key, { record: record || null, expiresAt: now + AUTH_CACHE_TTL_MS });
+  return record || null;
+}
+
 /**
  * Middleware: Verify user JWT token on protected endpoints
  */
@@ -17,8 +43,8 @@ async function verifyToken(req, res, next) {
   try {
     const verified = jwt.verify(token, JWT_SECRET);
     
-    // Check if user exists and is active
-    const user = await db.get('SELECT status FROM users WHERE id = ?', [verified.id]);
+    // Fetch both status & permissions in a single query so requirePermission needs zero extra DB trips
+    const user = await getVerifiedUserRecord(verified.id);
     if (!user) {
       return res.status(401).json({ error: 'Access Denied: User no longer exists' });
     }
@@ -27,6 +53,7 @@ async function verifyToken(req, res, next) {
     }
 
     req.user = verified; // { id, username, role, name }
+    req.userPermissionsRaw = user.permissions || null;
     next();
   } catch (err) {
     res.status(403).json({ error: 'Access Denied: Invalid or Expired Token' });
@@ -70,13 +97,17 @@ function requirePermission(moduleName, action) {
     }
 
     try {
-      // Fetch latest permissions from DB to allow instant revocation
-      const user = await db.get('SELECT permissions FROM users WHERE id = ?', [req.user.id]);
-      if (!user) return res.status(404).json({ error: 'User not found' });
+      // Reuse permissions loaded during verifyToken (zero second DB query!)
+      let rawPerms = req.userPermissionsRaw;
+      if (rawPerms === undefined) {
+        const user = await getVerifiedUserRecord(req.user.id);
+        if (!user) return res.status(404).json({ error: 'User not found' });
+        rawPerms = user.permissions;
+      }
 
       let perms = {};
-      if (user.permissions) {
-        try { perms = JSON.parse(user.permissions); } catch (e) {}
+      if (rawPerms) {
+        try { perms = typeof rawPerms === 'string' ? JSON.parse(rawPerms) : rawPerms; } catch (e) {}
       }
 
       const modPerms = perms[moduleName] || [];
@@ -97,5 +128,6 @@ module.exports = {
   verifyToken,
   requireRole,
   requirePermission,
+  invalidateUserAuthCache,
   JWT_SECRET
 };

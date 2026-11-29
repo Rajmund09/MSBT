@@ -17,9 +17,9 @@ if (DB_TYPE === 'postgres') {
   dbInstance = new Pool({
     connectionString: process.env.DATABASE_URL,
     ssl: { rejectUnauthorized: false },
-    max: isServerless ? 2 : 10, // Max 2 clients in serverless to prevent Supabase Pooler overload
+    max: isServerless ? 8 : 10, // Allow parallel Promise.all queries in serverless without socket queuing
     idleTimeoutMillis: isServerless ? 15000 : 30000, // Close idle clients fast in serverless (15s)
-    connectionTimeoutMillis: isServerless ? 3000 : 5000, // Timeout fast in serverless (3s)
+    connectionTimeoutMillis: 5000,
   });
 
   // Lifecycle Event Logging
