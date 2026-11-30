@@ -112,13 +112,7 @@ async function generateUniqueBillNumber(tx, tripDate) {
     if (!Number.isNaN(parsed)) nextSeq = parsed + 1;
   }
 
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const candidate = `${prefix}${String(nextSeq + attempt).padStart(4, '0')}`;
-    const clash = await tx.get('SELECT id FROM trips WHERE bill_number = ?', [candidate]);
-    if (!clash) return candidate;
-  }
-
-  return `${prefix}${Date.now().toString().slice(-5)}`;
+  return `${prefix}${String(nextSeq).padStart(4, '0')}`;
 }
 
 async function writeAuditLog(executor, req, action, targetTable, targetId, details) {
@@ -493,29 +487,40 @@ exports.createTrip = async (req, res) => {
   }
 
   try {
-    const vehicle = await db.get('SELECT * FROM vehicles WHERE id = ?', [vehicleId]);
+    const safeSeasonId = seasonId && String(seasonId).trim() ? String(seasonId).trim() : null;
+    const safeCustomerId = customerId && String(customerId).trim() ? String(customerId).trim() : null;
+
+    // Fetch vehicle, optional season, and optional staff driver in parallel (1 network RTT instead of 3)
+    const [vehicle, seasonRow, preDriverLink] = await Promise.all([
+      db.get('SELECT * FROM vehicles WHERE id = ?', [vehicleId]),
+      safeSeasonId ? db.get('SELECT id, name FROM seasons WHERE id = ?', [safeSeasonId]) : Promise.resolve(null),
+      resolveDriverLink(db, driverUserId || null, driverName || ''),
+    ]);
+
     if (!vehicle) {
       return res.status(404).json({ error: 'Selected vehicle not found.' });
     }
-
-    const safeSeasonId = seasonId && String(seasonId).trim() ? String(seasonId).trim() : null;
-    if (safeSeasonId) {
-      const seasonRow = await db.get('SELECT id FROM seasons WHERE id = ?', [safeSeasonId]);
-      if (!seasonRow) {
-        return res.status(404).json({ error: 'Selected season not found.' });
-      }
+    if (safeSeasonId && !seasonRow) {
+      return res.status(404).json({ error: 'Selected season not found.' });
     }
 
-    const safeCustomerId = customerId && String(customerId).trim() ? String(customerId).trim() : null;
-    const driverLink = await resolveDriverLink(
-      db,
-      driverUserId !== undefined ? driverUserId : (driverName ? null : vehicle.default_driver_user_id),
-      driverName || vehicle.default_driver || 'Damru'
-    );
+    const driverLink = driverName || driverUserId
+      ? preDriverLink
+      : {
+          driverUserId: vehicle.default_driver_user_id || null,
+          driverName: vehicle.default_driver || 'Damru',
+        };
 
     const tripId = genId('trip');
+    const nowIso = new Date().toISOString();
     const billGeneratedFlag = generateBill ? 1 : 0;
-    const billGeneratedAt = generateBill ? new Date().toISOString() : null;
+    const billGeneratedAt = generateBill ? nowIso : null;
+    const trimmedCustomerName = String(customerName).trim();
+    const trimmedFrom = String(fromLocation).trim();
+    const trimmedTo = String(toLocation).trim();
+    const cleanTime = tripTime ? String(tripTime).trim() : null;
+    const cleanMethod = paymentMethod ? String(paymentMethod).trim() : null;
+    const cleanNotes = notes ? String(notes).trim() : null;
 
     const result = await db.withTransaction(async (tx) => {
       const billNumber = await generateUniqueBillNumber(tx, tripDate);
@@ -531,7 +536,7 @@ exports.createTrip = async (req, res) => {
         [
           tripId,
           billNumber,
-          String(customerName).trim(),
+          trimmedCustomerName,
           safeCustomerId,
           safeSeasonId,
           vehicle.id,
@@ -540,9 +545,9 @@ exports.createTrip = async (req, res) => {
           driverLink.driverName,
           driverLink.driverUserId,
           tripDate,
-          tripTime ? String(tripTime).trim() : null,
-          String(fromLocation).trim(),
-          String(toLocation).trim(),
+          cleanTime,
+          trimmedFrom,
+          trimmedTo,
           parsedPassengers,
           pricing.pricingType,
           pricing.distanceKm,
@@ -552,28 +557,33 @@ exports.createTrip = async (req, res) => {
           payment.amountPaid,
           payment.remainingBalance,
           payment.paymentStatus,
-          paymentMethod ? String(paymentMethod).trim() : null,
+          cleanMethod,
           billGeneratedFlag,
           billGeneratedAt,
-          notes ? String(notes).trim() : null,
+          cleanNotes,
           req.user.id,
         ]
       );
 
+      let initialPaymentRow = null;
       if (payment.amountPaid > 0) {
+        const tpayId = genId('tpay');
+        const tpayMethod = cleanMethod || 'Cash';
         await tx.run(
           `INSERT INTO trip_payments (id, trip_id, amount, payment_method, payment_date, notes, created_by)
            VALUES (?, ?, ?, ?, ?, ?, ?)`,
-          [
-            genId('tpay'),
-            tripId,
-            payment.amountPaid,
-            paymentMethod ? String(paymentMethod).trim() : 'Cash',
-            tripDate,
-            'Initial trip payment',
-            req.user.id,
-          ]
+          [tpayId, tripId, payment.amountPaid, tpayMethod, tripDate, 'Initial trip payment', req.user.id]
         );
+        initialPaymentRow = {
+          id: tpayId,
+          trip_id: tripId,
+          amount: payment.amountPaid,
+          payment_method: tpayMethod,
+          payment_date: tripDate,
+          notes: 'Initial trip payment',
+          created_by: req.user.id,
+          created_at: nowIso,
+        };
       }
 
       await writeAuditLog(
@@ -582,21 +592,49 @@ exports.createTrip = async (req, res) => {
         generateBill ? 'CREATE_TRIP_AND_BILL' : 'CREATE_TRIP',
         'trips',
         tripId,
-        `Created trip ${billNumber} for ${String(customerName).trim()} (${vehicle.name}: ${String(fromLocation).trim()} -> ${String(toLocation).trim()}) INR ${payment.finalAmount}`
+        `Created trip ${billNumber} for ${trimmedCustomerName} (${vehicle.name}: ${trimmedFrom} -> ${trimmedTo}) INR ${payment.finalAmount}`
       );
 
-      const created = await tx.get(
-        `SELECT t.*, v.visual_key, v.registration_no, v.default_capacity,
-          s.name as season_name, du.full_name as driver_full_name
-         FROM trips t
-         LEFT JOIN vehicles v ON t.vehicle_id = v.id
-         LEFT JOIN seasons s ON t.season_id = s.id
-         LEFT JOIN users du ON t.driver_user_id = du.id
-         WHERE t.id = ?`,
-        [tripId]
-      );
-      const payments = await tx.query('SELECT * FROM trip_payments WHERE trip_id = ? ORDER BY created_at DESC', [tripId]);
-      return { trip: created, payments };
+      return {
+        trip: {
+          id: tripId,
+          bill_number: billNumber,
+          customer_name: trimmedCustomerName,
+          customer_id: safeCustomerId,
+          season_id: safeSeasonId,
+          season_name: seasonRow?.name || null,
+          vehicle_id: vehicle.id,
+          vehicle_name: vehicle.name,
+          vehicle_type: vehicle.vehicle_type,
+          visual_key: vehicle.visual_key,
+          registration_no: vehicle.registration_no,
+          default_capacity: vehicle.default_capacity,
+          driver_name: driverLink.driverName,
+          driver_user_id: driverLink.driverUserId,
+          driver_full_name: driverLink.driverName,
+          trip_date: tripDate,
+          trip_time: cleanTime,
+          from_location: trimmedFrom,
+          to_location: trimmedTo,
+          passenger_count: parsedPassengers,
+          pricing_type: pricing.pricingType,
+          distance_km: pricing.distanceKm,
+          rate_per_km: pricing.ratePerKm,
+          calculated_amount: pricing.calculatedAmount,
+          final_amount: payment.finalAmount,
+          amount_paid: payment.amountPaid,
+          remaining_balance: payment.remainingBalance,
+          payment_status: payment.paymentStatus,
+          payment_method: cleanMethod,
+          bill_generated: billGeneratedFlag,
+          bill_generated_at: billGeneratedAt,
+          notes: cleanNotes,
+          created_by: req.user.id,
+          created_at: nowIso,
+          updated_at: nowIso,
+        },
+        payments: initialPaymentRow ? [initialPaymentRow] : [],
+      };
     });
 
     res.status(201).json(result);
@@ -629,7 +667,16 @@ exports.updateTrip = async (req, res) => {
   } = req.body;
 
   try {
-    const existing = await db.get('SELECT * FROM trips WHERE id = ?', [id]);
+    const cleanSeasonArg = seasonId !== undefined ? (seasonId && String(seasonId).trim() ? String(seasonId).trim() : null) : undefined;
+    const [existing, reqVehicle, reqSeason, reqDriver] = await Promise.all([
+      db.get('SELECT * FROM trips WHERE id = ?', [id]),
+      vehicleId ? db.get('SELECT * FROM vehicles WHERE id = ?', [vehicleId]) : Promise.resolve(null),
+      cleanSeasonArg ? db.get('SELECT id, name FROM seasons WHERE id = ?', [cleanSeasonArg]) : Promise.resolve(null),
+      (driverUserId !== undefined || driverName !== undefined)
+        ? resolveDriverLink(db, driverUserId, driverName)
+        : Promise.resolve(null),
+    ]);
+
     if (!existing) {
       return res.status(404).json({ error: 'Trip not found.' });
     }
@@ -644,17 +691,14 @@ exports.updateTrip = async (req, res) => {
     }
 
     const targetVehicleId = vehicleId || existing.vehicle_id;
-    const vehicle = await db.get('SELECT * FROM vehicles WHERE id = ?', [targetVehicleId]);
+    const vehicle = vehicleId ? reqVehicle : await db.get('SELECT * FROM vehicles WHERE id = ?', [targetVehicleId]);
     if (!vehicle) {
       return res.status(404).json({ error: 'Selected vehicle not found.' });
     }
 
-    const nextSeasonId = seasonId !== undefined ? (seasonId && String(seasonId).trim() ? String(seasonId).trim() : null) : existing.season_id;
-    if (nextSeasonId) {
-      const seasonRow = await db.get('SELECT id FROM seasons WHERE id = ?', [nextSeasonId]);
-      if (!seasonRow) {
-        return res.status(404).json({ error: 'Selected season not found.' });
-      }
+    const nextSeasonId = cleanSeasonArg !== undefined ? cleanSeasonArg : existing.season_id;
+    if (cleanSeasonArg && !reqSeason) {
+      return res.status(404).json({ error: 'Selected season not found.' });
     }
 
     let parsedPassengers = existing.passenger_count;
@@ -686,11 +730,16 @@ exports.updateTrip = async (req, res) => {
       return res.status(400).json({ error: payment.error });
     }
 
-    const driverLink = await resolveDriverLink(
-      db,
-      driverUserId !== undefined ? driverUserId : existing.driver_user_id,
-      driverName !== undefined ? driverName : existing.driver_name
-    );
+    const driverLink = reqDriver || {
+      driverName: existing.driver_name || 'Damru',
+      driverUserId: existing.driver_user_id || null,
+    };
+
+    const nextCustomerId = customerId !== undefined ? (customerId || null) : existing.customer_id;
+    const nextTripTime = tripTime !== undefined ? (tripTime ? String(tripTime).trim() : null) : existing.trip_time;
+    const nextMethod = paymentMethod !== undefined ? (paymentMethod ? String(paymentMethod).trim() : null) : existing.payment_method;
+    const nextNotes = notes !== undefined ? (notes ? String(notes).trim() : null) : existing.notes;
+    const nowIso = new Date().toISOString();
 
     const updatedPayload = await db.withTransaction(async (tx) => {
       await tx.run(
@@ -703,7 +752,7 @@ exports.updateTrip = async (req, res) => {
          WHERE id = ?`,
         [
           nextCustomerName,
-          customerId !== undefined ? (customerId || null) : existing.customer_id,
+          nextCustomerId,
           nextSeasonId,
           vehicle.id,
           vehicle.name,
@@ -711,7 +760,7 @@ exports.updateTrip = async (req, res) => {
           driverLink.driverName,
           driverLink.driverUserId,
           nextTripDate,
-          tripTime !== undefined ? (tripTime ? String(tripTime).trim() : null) : existing.trip_time,
+          nextTripTime,
           nextFrom,
           nextTo,
           parsedPassengers,
@@ -723,8 +772,8 @@ exports.updateTrip = async (req, res) => {
           payment.amountPaid,
           payment.remainingBalance,
           payment.paymentStatus,
-          paymentMethod !== undefined ? (paymentMethod ? String(paymentMethod).trim() : null) : existing.payment_method,
-          notes !== undefined ? (notes ? String(notes).trim() : null) : existing.notes,
+          nextMethod,
+          nextNotes,
           id,
         ]
       );
@@ -738,8 +787,8 @@ exports.updateTrip = async (req, res) => {
             genId('tpay'),
             id,
             paidDelta,
-            paymentMethod ? String(paymentMethod).trim() : existing.payment_method || 'Cash',
-            new Date().toISOString().split('T')[0],
+            nextMethod || 'Cash',
+            nowIso.split('T')[0],
             'Payment updated on trip edit',
             req.user.id,
           ]
@@ -755,18 +804,53 @@ exports.updateTrip = async (req, res) => {
         `Updated trip ${existing.bill_number} for ${nextCustomerName}: INR ${payment.finalAmount} (${payment.paymentStatus})`
       );
 
-      const trip = await tx.get(
-        `SELECT t.*, v.visual_key, v.registration_no, v.default_capacity,
-          s.name as season_name, du.full_name as driver_full_name
-         FROM trips t
-         LEFT JOIN vehicles v ON t.vehicle_id = v.id
-         LEFT JOIN seasons s ON t.season_id = s.id
-         LEFT JOIN users du ON t.driver_user_id = du.id
-         WHERE t.id = ?`,
-        [id]
-      );
-      const payments = await tx.query('SELECT * FROM trip_payments WHERE trip_id = ? ORDER BY created_at DESC', [id]);
-      return { trip, payments };
+      const payments =
+        payment.amountPaid > 0
+          ? await tx.query('SELECT * FROM trip_payments WHERE trip_id = ? ORDER BY created_at DESC', [id])
+          : [];
+
+      const seasonName =
+        nextSeasonId === null
+          ? null
+          : reqSeason
+          ? reqSeason.name
+          : (await tx.get('SELECT name FROM seasons WHERE id = ?', [nextSeasonId]))?.name || null;
+
+      return {
+        trip: {
+          ...existing,
+          customer_name: nextCustomerName,
+          customer_id: nextCustomerId,
+          season_id: nextSeasonId,
+          season_name: seasonName,
+          vehicle_id: vehicle.id,
+          vehicle_name: vehicle.name,
+          vehicle_type: vehicle.vehicle_type,
+          visual_key: vehicle.visual_key,
+          registration_no: vehicle.registration_no,
+          default_capacity: vehicle.default_capacity,
+          driver_name: driverLink.driverName,
+          driver_user_id: driverLink.driverUserId,
+          driver_full_name: driverLink.driverName,
+          trip_date: nextTripDate,
+          trip_time: nextTripTime,
+          from_location: nextFrom,
+          to_location: nextTo,
+          passenger_count: parsedPassengers,
+          pricing_type: pricing.pricingType,
+          distance_km: pricing.distanceKm,
+          rate_per_km: pricing.ratePerKm,
+          calculated_amount: pricing.calculatedAmount,
+          final_amount: payment.finalAmount,
+          amount_paid: payment.amountPaid,
+          remaining_balance: payment.remainingBalance,
+          payment_status: payment.paymentStatus,
+          payment_method: nextMethod,
+          notes: nextNotes,
+          updated_at: nowIso,
+        },
+        payments,
+      };
     });
 
     res.json(updatedPayload);

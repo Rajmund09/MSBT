@@ -32,107 +32,76 @@ exports.createCustomer = async (req, res) => {
 exports.getAllCustomers = async (req, res) => {
   const { seasonId } = req.query;
   try {
-    const customers = await db.query('SELECT * FROM customers ORDER BY name ASC');
-    if (customers.length === 0) {
-      return res.json([]);
-    }
-
-    // Bulk query entry sums for all customers
-    let entrySums;
-    if (seasonId) {
-      entrySums = await db.query(`
-        SELECT 
-          customer_id,
-          SUM(total_amount) as total_revenue,
-          SUM(CASE WHEN entry_type = 'Trip' THEN quantity ELSE 0 END) as total_trips,
-          SUM(CASE WHEN entry_type = 'Minute' THEN quantity ELSE 0 END) as total_minutes,
-          SUM(CASE WHEN entry_type = 'Hour' THEN quantity ELSE 0 END) as total_hours,
-          SUM(CASE WHEN entry_type = 'Trade' THEN quantity ELSE 0 END) as total_trades
-        FROM entries 
-        WHERE season_id = ?
-        GROUP BY customer_id
-      `, [seasonId]);
-    } else {
-      entrySums = await db.query(`
-        SELECT 
-          customer_id,
-          SUM(total_amount) as total_revenue,
-          SUM(CASE WHEN entry_type = 'Trip' THEN quantity ELSE 0 END) as total_trips,
-          SUM(CASE WHEN entry_type = 'Minute' THEN quantity ELSE 0 END) as total_minutes,
-          SUM(CASE WHEN entry_type = 'Hour' THEN quantity ELSE 0 END) as total_hours,
-          SUM(CASE WHEN entry_type = 'Trade' THEN quantity ELSE 0 END) as total_trades
-        FROM entries 
-        GROUP BY customer_id
-      `);
-    }
-
-    // Bulk query payment sums for all customers
-    let paymentSums;
-    if (seasonId) {
-      paymentSums = await db.query(`
-        SELECT customer_id, SUM(amount) as total_paid
-        FROM payments
-        WHERE season_id = ?
-        GROUP BY customer_id
-      `, [seasonId]);
-    } else {
-      paymentSums = await db.query(`
-        SELECT customer_id, SUM(amount) as total_paid
-        FROM payments
-        GROUP BY customer_id
-      `);
-    }
-
-    // Bulk query all active seasons per customer
-    const customerSeasons = await db.query(`
-      SELECT DISTINCT ep.customer_id, s.name as season_name
-      FROM (
-        SELECT customer_id, season_id FROM entries
-        UNION
-        SELECT customer_id, season_id FROM payments
-      ) ep
-      JOIN seasons s ON ep.season_id = s.id
-    `);
-
-    // Bulk query last edit from audit logs
-    const lastEdits = await db.query(`
-      SELECT a.target_id as customer_id, u.full_name, u.role
-      FROM audit_logs a
-      JOIN users u ON a.user_id = u.id
-      WHERE a.target_table = 'customers' AND (a.action = 'UPDATE_CUSTOMER' OR a.action = 'CREATE_CUSTOMER')
-      ORDER BY a.created_at DESC
-    `);
-
-    // Bulk query vehicle trip sums for all customers
-    let vehicleTripSums = [];
-    try {
-      if (seasonId) {
-        vehicleTripSums = await db.query(`
-          SELECT
+    const entryQuery = seasonId
+      ? db.query(`
+          SELECT 
             customer_id,
-            COUNT(*) as trip_count,
-            COALESCE(SUM(final_amount), 0) as vehicle_revenue,
-            COALESCE(SUM(amount_paid), 0) as vehicle_paid,
-            COALESCE(SUM(remaining_balance), 0) as vehicle_outstanding
-          FROM trips
-          WHERE customer_id IS NOT NULL AND season_id = ?
+            SUM(total_amount) as total_revenue,
+            SUM(CASE WHEN entry_type = 'Trip' THEN quantity ELSE 0 END) as total_trips,
+            SUM(CASE WHEN entry_type = 'Minute' THEN quantity ELSE 0 END) as total_minutes,
+            SUM(CASE WHEN entry_type = 'Hour' THEN quantity ELSE 0 END) as total_hours,
+            SUM(CASE WHEN entry_type = 'Trade' THEN quantity ELSE 0 END) as total_trades
+          FROM entries 
+          WHERE season_id = ?
           GROUP BY customer_id
-        `, [seasonId]);
-      } else {
-        vehicleTripSums = await db.query(`
-          SELECT
+        `, [seasonId])
+      : db.query(`
+          SELECT 
             customer_id,
-            COUNT(*) as trip_count,
-            COALESCE(SUM(final_amount), 0) as vehicle_revenue,
-            COALESCE(SUM(amount_paid), 0) as vehicle_paid,
-            COALESCE(SUM(remaining_balance), 0) as vehicle_outstanding
-          FROM trips
-          WHERE customer_id IS NOT NULL
+            SUM(total_amount) as total_revenue,
+            SUM(CASE WHEN entry_type = 'Trip' THEN quantity ELSE 0 END) as total_trips,
+            SUM(CASE WHEN entry_type = 'Minute' THEN quantity ELSE 0 END) as total_minutes,
+            SUM(CASE WHEN entry_type = 'Hour' THEN quantity ELSE 0 END) as total_hours,
+            SUM(CASE WHEN entry_type = 'Trade' THEN quantity ELSE 0 END) as total_trades
+          FROM entries 
           GROUP BY customer_id
         `);
-      }
-    } catch (_) {
-      vehicleTripSums = [];
+
+    const paymentQuery = seasonId
+      ? db.query(`SELECT customer_id, SUM(amount) as total_paid FROM payments WHERE season_id = ? GROUP BY customer_id`, [seasonId])
+      : db.query(`SELECT customer_id, SUM(amount) as total_paid FROM payments GROUP BY customer_id`);
+
+    const vehicleTripQuery = (seasonId
+      ? db.query(`
+          SELECT customer_id, COUNT(*) as trip_count,
+            COALESCE(SUM(final_amount), 0) as vehicle_revenue,
+            COALESCE(SUM(amount_paid), 0) as vehicle_paid,
+            COALESCE(SUM(remaining_balance), 0) as vehicle_outstanding
+          FROM trips WHERE customer_id IS NOT NULL AND season_id = ? GROUP BY customer_id
+        `, [seasonId])
+      : db.query(`
+          SELECT customer_id, COUNT(*) as trip_count,
+            COALESCE(SUM(final_amount), 0) as vehicle_revenue,
+            COALESCE(SUM(amount_paid), 0) as vehicle_paid,
+            COALESCE(SUM(remaining_balance), 0) as vehicle_outstanding
+          FROM trips WHERE customer_id IS NOT NULL GROUP BY customer_id
+        `)).catch(() => []);
+
+    const [customers, entrySums, paymentSums, customerSeasons, lastEdits, vehicleTripSums] = await Promise.all([
+      db.query('SELECT * FROM customers ORDER BY name ASC'),
+      entryQuery,
+      paymentQuery,
+      db.query(`
+        SELECT DISTINCT ep.customer_id, s.name as season_name
+        FROM (
+          SELECT customer_id, season_id FROM entries
+          UNION
+          SELECT customer_id, season_id FROM payments
+        ) ep
+        JOIN seasons s ON ep.season_id = s.id
+      `),
+      db.query(`
+        SELECT a.target_id as customer_id, u.full_name, u.role
+        FROM audit_logs a
+        JOIN users u ON a.user_id = u.id
+        WHERE a.target_table = 'customers' AND (a.action = 'UPDATE_CUSTOMER' OR a.action = 'CREATE_CUSTOMER')
+        ORDER BY a.created_at DESC
+      `),
+      vehicleTripQuery,
+    ]);
+
+    if (customers.length === 0) {
+      return res.json([]);
     }
 
     // Create lookup maps for fast O(1) in-memory resolution
@@ -214,20 +183,30 @@ exports.getAllCustomers = async (req, res) => {
 exports.getCustomerById = async (req, res) => {
   const { id } = req.params;
   try {
-    const customer = await db.get('SELECT * FROM customers WHERE id = ?', [id]);
+    const [customer, entries, payments, vehicleTrips] = await Promise.all([
+      db.get('SELECT * FROM customers WHERE id = ?', [id]),
+      db.query(
+        'SELECT e.*, s.name as season_name FROM entries e LEFT JOIN seasons s ON e.season_id = s.id WHERE e.customer_id = ? ORDER BY e.entry_date DESC, e.created_at DESC',
+        [id]
+      ),
+      db.query(
+        'SELECT p.*, s.name as season_name FROM payments p LEFT JOIN seasons s ON p.season_id = s.id WHERE p.customer_id = ? ORDER BY p.payment_date DESC, p.created_at DESC',
+        [id]
+      ),
+      db.query(
+        `SELECT t.*, v.visual_key, s.name as season_name
+         FROM trips t
+         LEFT JOIN vehicles v ON t.vehicle_id = v.id
+         LEFT JOIN seasons s ON t.season_id = s.id
+         WHERE t.customer_id = ? OR (t.customer_id IS NULL AND LOWER(TRIM(t.customer_name)) = (SELECT LOWER(TRIM(name)) FROM customers WHERE id = ?))
+         ORDER BY t.trip_date DESC, t.created_at DESC`,
+        [id, id]
+      ).catch(() => []),
+    ]);
+
     if (!customer) {
       return res.status(404).json({ error: 'Customer not found' });
     }
-
-    // Load ledger history
-    const entries = await db.query(
-      'SELECT e.*, s.name as season_name FROM entries e LEFT JOIN seasons s ON e.season_id = s.id WHERE e.customer_id = ? ORDER BY e.entry_date DESC, e.created_at DESC', 
-      [id]
-    );
-    const payments = await db.query(
-      'SELECT p.*, s.name as season_name FROM payments p LEFT JOIN seasons s ON p.season_id = s.id WHERE p.customer_id = ? ORDER BY p.payment_date DESC, p.created_at DESC', 
-      [id]
-    );
 
     // Merge and sort ledger events chronologically
     const ledger = [];
@@ -269,28 +248,12 @@ exports.getCustomerById = async (req, res) => {
     const totalPaid = payments.reduce((acc, curr) => acc + (Number(curr.amount) || 0), 0);
     const outstanding = totalRevenue - totalPaid;
 
-    // Linked Vehicle Trips (by customer_id or fallback exact name match when unlinked)
-    let vehicleTrips = [];
-    let vehicleSummary = { totalTrips: 0, totalRevenue: 0, totalPaid: 0, outstanding: 0 };
-    try {
-      vehicleTrips = await db.query(
-        `SELECT t.*, v.visual_key, s.name as season_name
-         FROM trips t
-         LEFT JOIN vehicles v ON t.vehicle_id = v.id
-         LEFT JOIN seasons s ON t.season_id = s.id
-         WHERE t.customer_id = ? OR (t.customer_id IS NULL AND LOWER(TRIM(t.customer_name)) = LOWER(TRIM(?)))
-         ORDER BY t.trip_date DESC, t.created_at DESC`,
-        [id, customer.name]
-      );
-      vehicleSummary = {
-        totalTrips: vehicleTrips.length,
-        totalRevenue: vehicleTrips.reduce((s, t) => s + (Number(t.final_amount) || 0), 0),
-        totalPaid: vehicleTrips.reduce((s, t) => s + (Number(t.amount_paid) || 0), 0),
-        outstanding: vehicleTrips.reduce((s, t) => s + (Number(t.remaining_balance) || 0), 0),
-      };
-    } catch (_) {
-      vehicleTrips = [];
-    }
+    const vehicleSummary = {
+      totalTrips: vehicleTrips.length,
+      totalRevenue: vehicleTrips.reduce((s, t) => s + (Number(t.final_amount) || 0), 0),
+      totalPaid: vehicleTrips.reduce((s, t) => s + (Number(t.amount_paid) || 0), 0),
+      outstanding: vehicleTrips.reduce((s, t) => s + (Number(t.remaining_balance) || 0), 0),
+    };
 
     res.json({
       customer,

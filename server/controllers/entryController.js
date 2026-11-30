@@ -23,8 +23,11 @@ exports.createEntry = async (req, res) => {
   }
 
   try {
-    // Check if season is active or closed
-    const season = await db.get('SELECT * FROM seasons WHERE id = ?', [seasonId]);
+    // Parallel pre-checks (1 RTT instead of sequential checks)
+    const [season, customer] = await Promise.all([
+      db.get('SELECT * FROM seasons WHERE id = ?', [seasonId]),
+      db.get('SELECT name FROM customers WHERE id = ?', [customerId]),
+    ]);
     if (!season) {
       return res.status(404).json({ error: 'Season not found' });
     }
@@ -32,25 +35,17 @@ exports.createEntry = async (req, res) => {
       return res.status(400).json({ error: 'Cannot log entries into an Archived season' });
     }
 
-    // Insert entry. Since SQLite has standard column, we specify total_amount explicitly.
-    // For PostgreSQL, the column is GENERATED, but if we write an adapter wrapper we can adjust.
-    // To make it fully database-independent:
-    if (db.type === 'sqlite') {
-      await db.run(
-        'INSERT INTO entries (id, customer_id, season_id, entry_type, rate, quantity, total_amount, description, entry_date, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        [id, customerId, seasonId, entryType, numericRate, numericQuantity, totalAmount, description || '', entryDate, req.user.id]
-      );
-    } else {
-      // Postgres automatically calculates total_amount, so we omit total_amount in INSERT query
-      await db.run(
-        'INSERT INTO entries (id, customer_id, season_id, entry_type, rate, quantity, description, entry_date, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        [id, customerId, seasonId, entryType, numericRate, numericQuantity, description || '', entryDate, req.user.id]
-      );
-    }
+    const insertPromise = db.type === 'sqlite'
+      ? db.run(
+          'INSERT INTO entries (id, customer_id, season_id, entry_type, rate, quantity, total_amount, description, entry_date, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          [id, customerId, seasonId, entryType, numericRate, numericQuantity, totalAmount, description || '', entryDate, req.user.id]
+        )
+      : db.run(
+          'INSERT INTO entries (id, customer_id, season_id, entry_type, rate, quantity, description, entry_date, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          [id, customerId, seasonId, entryType, numericRate, numericQuantity, description || '', entryDate, req.user.id]
+        );
 
-    // Audit Log
-    const customer = await db.get('SELECT name FROM customers WHERE id = ?', [customerId]);
-    await db.run(
+    const auditPromise = db.run(
       'INSERT INTO audit_logs (id, user_id, action, target_table, target_id, details, ip_address) VALUES (?, ?, ?, ?, ?, ?, ?)',
       [
         genId('audit'),
@@ -62,6 +57,8 @@ exports.createEntry = async (req, res) => {
         req.ip
       ]
     );
+
+    await Promise.all([insertPromise, auditPromise]);
 
     res.status(201).json({
       id,

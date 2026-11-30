@@ -32,36 +32,36 @@ exports.createSeason = async (req, res) => {
 
 exports.getAllSeasons = async (req, res) => {
   try {
-    const seasons = await db.query('SELECT * FROM seasons ORDER BY created_at DESC');
-    
-    // Supplement each season with entries, payments, and optional linked vehicle trips
-    const detailedSeasons = await Promise.all(seasons.map(async (s) => {
-      const entrySum = await db.get('SELECT SUM(total_amount) as total FROM entries WHERE season_id = ?', [s.id]);
-      const paymentSum = await db.get('SELECT SUM(amount) as total FROM payments WHERE season_id = ?', [s.id]);
-      let vehicleTrips = { count: 0, revenue: 0, collected: 0, outstanding: 0 };
-      try {
-        const tripRow = await db.get(
-          'SELECT COUNT(*) as trip_count, COALESCE(SUM(final_amount), 0) as rev, COALESCE(SUM(amount_paid), 0) as col, COALESCE(SUM(remaining_balance), 0) as rem FROM trips WHERE season_id = ?',
-          [s.id]
-        );
-        if (tripRow) {
-          vehicleTrips = {
-            count: Number(tripRow.trip_count) || 0,
-            revenue: Number(tripRow.rev) || 0,
-            collected: Number(tripRow.col) || 0,
-            outstanding: Number(tripRow.rem) || 0,
-          };
-        }
-      } catch (_) {}
+    const [seasons, entryAggs, paymentAggs, tripAggs] = await Promise.all([
+      db.query('SELECT * FROM seasons ORDER BY created_at DESC'),
+      db.query('SELECT season_id, COALESCE(SUM(total_amount), 0) as total FROM entries WHERE season_id IS NOT NULL GROUP BY season_id'),
+      db.query('SELECT season_id, COALESCE(SUM(amount), 0) as total FROM payments WHERE season_id IS NOT NULL GROUP BY season_id'),
+      db.query('SELECT season_id, COUNT(*) as trip_count, COALESCE(SUM(final_amount), 0) as rev, COALESCE(SUM(amount_paid), 0) as col, COALESCE(SUM(remaining_balance), 0) as rem FROM trips WHERE season_id IS NOT NULL GROUP BY season_id').catch(() => []),
+    ]);
 
+    const entryMap = new Map(entryAggs.map((r) => [r.season_id, Number(r.total) || 0]));
+    const payMap = new Map(paymentAggs.map((r) => [r.season_id, Number(r.total) || 0]));
+    const tripMap = new Map(tripAggs.map((r) => [r.season_id, r]));
+
+    const detailedSeasons = seasons.map((s) => {
+      const revenue = entryMap.get(s.id) || 0;
+      const payments = payMap.get(s.id) || 0;
+      const t = tripMap.get(s.id);
       return {
         ...s,
-        revenue: Number(entrySum?.total) || 0,
-        payments: Number(paymentSum?.total) || 0,
-        outstanding: (Number(entrySum?.total) || 0) - (Number(paymentSum?.total) || 0),
-        vehicleTrips,
+        revenue,
+        payments,
+        outstanding: revenue - payments,
+        vehicleTrips: t
+          ? {
+              count: Number(t.trip_count) || 0,
+              revenue: Number(t.rev) || 0,
+              collected: Number(t.col) || 0,
+              outstanding: Number(t.rem) || 0,
+            }
+          : { count: 0, revenue: 0, collected: 0, outstanding: 0 },
       };
-    }));
+    });
 
     res.json(detailedSeasons);
   } catch (err) {

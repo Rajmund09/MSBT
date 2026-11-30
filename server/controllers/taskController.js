@@ -107,41 +107,33 @@ exports.getCalendarEvents = async (req, res) => {
   }
 
   try {
-    // 1. Fetch tasks
-    const tasks = await db.query(
-      `SELECT t.*, u.full_name as assignee_name, c.name as customer_name
-       FROM tasks t
-       LEFT JOIN users u ON t.assigned_to = u.id
-       LEFT JOIN customers c ON t.customer_id = c.id
-       WHERE t.due_date BETWEEN ? AND ?
-       ORDER BY t.due_date ASC, t.due_time ASC`,
-      [startDate, endDate]
-    );
-
-    // 2. Fetch payments
-    const payments = await db.query(
-      `SELECT p.id, p.amount, p.payment_mode, p.payment_date, c.name as customer_name, p.customer_id
-       FROM payments p
-       LEFT JOIN customers c ON p.customer_id = c.id
-       WHERE p.payment_date BETWEEN ? AND ?
-       ORDER BY p.payment_date ASC, p.created_at ASC`,
-      [startDate, endDate]
-    );
-
-    // 3. Fetch entries
-    const entries = await db.query(
-      `SELECT e.id, e.entry_type, e.total_amount, e.entry_date, e.quantity, e.rate, c.name as customer_name, e.customer_id
-       FROM entries e
-       LEFT JOIN customers c ON e.customer_id = c.id
-       WHERE e.entry_date BETWEEN ? AND ?
-       ORDER BY e.entry_date ASC, e.created_at ASC`,
-      [startDate, endDate]
-    );
-
-    // 4. Fetch vehicle trips in date range
-    let trips = [];
-    try {
-      trips = await db.query(
+    const [tasks, payments, entries, trips] = await Promise.all([
+      db.query(
+        `SELECT t.*, u.full_name as assignee_name, c.name as customer_name
+         FROM tasks t
+         LEFT JOIN users u ON t.assigned_to = u.id
+         LEFT JOIN customers c ON t.customer_id = c.id
+         WHERE t.due_date BETWEEN ? AND ?
+         ORDER BY t.due_date ASC, t.due_time ASC`,
+        [startDate, endDate]
+      ),
+      db.query(
+        `SELECT p.id, p.amount, p.payment_mode, p.payment_date, c.name as customer_name, p.customer_id
+         FROM payments p
+         LEFT JOIN customers c ON p.customer_id = c.id
+         WHERE p.payment_date BETWEEN ? AND ?
+         ORDER BY p.payment_date ASC, p.created_at ASC`,
+        [startDate, endDate]
+      ),
+      db.query(
+        `SELECT e.id, e.entry_type, e.total_amount, e.entry_date, e.quantity, e.rate, c.name as customer_name, e.customer_id
+         FROM entries e
+         LEFT JOIN customers c ON e.customer_id = c.id
+         WHERE e.entry_date BETWEEN ? AND ?
+         ORDER BY e.entry_date ASC, e.created_at ASC`,
+        [startDate, endDate]
+      ),
+      db.query(
         `SELECT t.id, t.bill_number, t.customer_name, t.customer_id, t.vehicle_name, t.vehicle_type,
           t.driver_name, t.trip_date, t.trip_time, t.from_location, t.to_location,
           t.final_amount, t.amount_paid, t.remaining_balance, t.payment_status
@@ -149,10 +141,8 @@ exports.getCalendarEvents = async (req, res) => {
          WHERE t.trip_date BETWEEN ? AND ?
          ORDER BY t.trip_date ASC, t.created_at ASC`,
         [startDate, endDate]
-      );
-    } catch (_) {
-      trips = [];
-    }
+      ).catch(() => []),
+    ]);
 
     res.json({
       tasks,

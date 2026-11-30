@@ -17,8 +17,11 @@ exports.createPayment = async (req, res) => {
 
   const id = genId('pay');
   try {
-    // Check if season is active or archived
-    const season = await db.get('SELECT * FROM seasons WHERE id = ?', [seasonId]);
+    // Parallel pre-checks (1 RTT instead of sequential checks)
+    const [season, customer] = await Promise.all([
+      db.get('SELECT * FROM seasons WHERE id = ?', [seasonId]),
+      db.get('SELECT name FROM customers WHERE id = ?', [customerId]),
+    ]);
     if (!season) {
       return res.status(404).json({ error: 'Season not found' });
     }
@@ -26,25 +29,24 @@ exports.createPayment = async (req, res) => {
       return res.status(400).json({ error: 'Cannot log payments in an Archived season' });
     }
 
-    await db.run(
-      'INSERT INTO payments (id, customer_id, season_id, amount, payment_mode, reference_no, payment_date, notes, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      [id, customerId, seasonId, numericAmount, paymentMode, referenceNo || null, paymentDate, notes || '', req.user.id]
-    );
-
-    // Audit Log
-    const customer = await db.get('SELECT name FROM customers WHERE id = ?', [customerId]);
-    await db.run(
-      'INSERT INTO audit_logs (id, user_id, action, target_table, target_id, details, ip_address) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [
-        genId('audit'),
-        req.user.id,
-        'CREATE_PAYMENT',
-        'payments',
-        id,
-        `Recorded payment of INR ${numericAmount} via ${paymentMode} from customer ${customer ? customer.name : customerId}`,
-        req.ip
-      ]
-    );
+    await Promise.all([
+      db.run(
+        'INSERT INTO payments (id, customer_id, season_id, amount, payment_mode, reference_no, payment_date, notes, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [id, customerId, seasonId, numericAmount, paymentMode, referenceNo || null, paymentDate, notes || '', req.user.id]
+      ),
+      db.run(
+        'INSERT INTO audit_logs (id, user_id, action, target_table, target_id, details, ip_address) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [
+          genId('audit'),
+          req.user.id,
+          'CREATE_PAYMENT',
+          'payments',
+          id,
+          `Recorded payment of INR ${numericAmount} via ${paymentMode} from customer ${customer ? customer.name : customerId}`,
+          req.ip
+        ]
+      ),
+    ]);
 
     res.status(201).json({
       id,
