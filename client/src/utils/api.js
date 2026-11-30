@@ -37,7 +37,45 @@ export const setStoredUser = (user, remember = false) => {
   else sessionStorage.setItem(USER_KEY, json);
 };
 
+const GET_CACHE_TTL_MS = 10_000;
+const GET_CACHE_MAX_ENTRIES = 120;
+const UNCACHED_GET_PREFIXES = [
+  '/api/auth/me',
+  '/api/vehicles/reverse-geocode',
+  '/api/vehicles/distance',
+];
+
+const getCache = new Map();
+const inFlightGets = new Map();
+
+export const clearApiCache = () => {
+  getCache.clear();
+  inFlightGets.clear();
+};
+
+const isCacheableGet = (url) =>
+  !UNCACHED_GET_PREFIXES.some((prefix) => url.startsWith(prefix));
+
+const getCachedResponse = (cacheKey) => {
+  const entry = getCache.get(cacheKey);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    getCache.delete(cacheKey);
+    return null;
+  }
+  return entry.data;
+};
+
+const setCachedResponse = (cacheKey, data) => {
+  if (getCache.size >= GET_CACHE_MAX_ENTRIES) {
+    const oldestKey = getCache.keys().next().value;
+    if (oldestKey !== undefined) getCache.delete(oldestKey);
+  }
+  getCache.set(cacheKey, { data, expiresAt: Date.now() + GET_CACHE_TTL_MS });
+};
+
 export const clearSession = () => {
+  clearApiCache();
   if (typeof window === 'undefined') return;
   sessionStorage.removeItem(TOKEN_KEY);
   sessionStorage.removeItem(USER_KEY);
@@ -70,14 +108,44 @@ const request = async (path, options = {}) => {
 };
 
 const get = (path, params) => {
-  const url = params && Object.keys(params).length
-    ? `${path}?${new URLSearchParams(params)}`
-    : path;
-  return request(url, { method: 'GET' });
+  const query = params && Object.keys(params).length ? new URLSearchParams(params).toString() : '';
+  const url = query ? `${path}?${query}` : path;
+  const cacheable = isCacheableGet(url);
+  const cacheKey = `${getToken() || 'anon'}:${url}`;
+
+  if (cacheable) {
+    const cached = getCachedResponse(cacheKey);
+    if (cached !== null) return Promise.resolve(cached);
+  }
+
+  if (inFlightGets.has(cacheKey)) {
+    return inFlightGets.get(cacheKey);
+  }
+
+  const pending = request(url, { method: 'GET' })
+    .then((data) => {
+      if (cacheable) setCachedResponse(cacheKey, data);
+      return data;
+    })
+    .finally(() => {
+      inFlightGets.delete(cacheKey);
+    });
+
+  inFlightGets.set(cacheKey, pending);
+  return pending;
 };
-const post = (path, body) => request(path, { method: 'POST', body: JSON.stringify(body) });
-const put = (path, body) => request(path, { method: 'PUT', body: JSON.stringify(body) });
-const del = (path) => request(path, { method: 'DELETE' });
+const post = async (path, body) => {
+  clearApiCache();
+  return request(path, { method: 'POST', body: JSON.stringify(body) });
+};
+const put = async (path, body) => {
+  clearApiCache();
+  return request(path, { method: 'PUT', body: JSON.stringify(body) });
+};
+const del = async (path) => {
+  clearApiCache();
+  return request(path, { method: 'DELETE' });
+};
 
 // ─── Named API methods ────────────────────────────────────────────────────────
 export const api = {
