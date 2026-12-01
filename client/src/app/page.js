@@ -490,7 +490,7 @@ export default function Dashboard() {
                 <Link
                   key={bv.vehicleId}
                   href={`/vehicles?vehicleId=${bv.vehicleId}&tab=history`}
-                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-[var(--border)] bg-white dark:bg-[#111] font-mono text-[10px] text-[var(--fg-muted)] hover:text-[var(--fg)] transition-colors"
+                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-[var(--border)] bg-white dark:bg-[#111] font-mono text-[10px] text-[var(--fg-muted)] hover:text-[var(--fg)] transition-colors"
                 >
                   <Car size={11} className="text-amber-500" />
                   <span className="text-[var(--fg)]">{bv.vehicleName}</span>

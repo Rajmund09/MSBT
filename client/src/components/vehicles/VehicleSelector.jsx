@@ -65,14 +65,9 @@ export default function VehicleSelector({
   return (
     <div ref={containerRef} className="flex flex-col gap-3">
       <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <span className="font-mono text-[11px] uppercase tracking-widest text-[var(--fg-muted)]">
-            Vehicle Selection <span className="text-red-400">*</span>
-          </span>
-          <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full bg-[var(--fg)]/[0.05] border border-[var(--border)] font-mono text-[10px] text-[var(--fg-muted)]">
-            {activeVehicles.length} Fleet Active
-          </span>
-        </div>
+        <span className="font-mono text-[11px] uppercase tracking-widest text-[var(--fg-muted)]">
+          Vehicle Selection <span className="text-red-400">*</span>
+        </span>
         {canManageFleet && onManageFleet && (
           <button
             type="button"
@@ -115,11 +110,7 @@ export default function VehicleSelector({
               {/* Subtle corner status bar */}
               <div className="flex items-start justify-between gap-1 sm:gap-2 mb-1.5 sm:mb-3">
                 <div className="min-w-0">
-                  <span className="hidden sm:inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-widest text-[var(--fg-muted)]">
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full transition-colors ${isSelected ? "bg-emerald-500" : "bg-[var(--fg)]/25"
-                        }`}
-                    />
+                  <span className="hidden sm:block font-mono text-[10px] uppercase tracking-widest text-[var(--fg-muted)] truncate">
                     {vehicle.vehicle_type || "Vehicle"}
                   </span>
                   <h3 className="font-display text-xs sm:text-xl text-[var(--fg)] tracking-tight sm:mt-0.5 truncate">

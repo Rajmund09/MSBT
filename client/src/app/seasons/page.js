@@ -347,7 +347,7 @@ export default function Seasons() {
                 >
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="font-display text-xl text-[var(--fg)]">{formatPeriodTitle(row.period)}</h3>
-                    <span className="px-2.5 py-0.5 rounded-full border border-[var(--border)] font-mono text-[10px] uppercase tracking-widest text-[var(--fg-muted)]">
+                    <span className="font-mono text-[10px] uppercase tracking-widest text-[var(--fg-muted)]">
                       {viewMode === "monthly" ? "Month" : "Year"}
                     </span>
                   </div>

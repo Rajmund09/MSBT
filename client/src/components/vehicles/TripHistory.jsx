@@ -178,25 +178,20 @@ export default function TripHistory({
   return (
     <section className="rounded-2xl sm:rounded-3xl border border-[var(--border)] bg-white dark:bg-[#111] shadow-sm p-3.5 sm:p-8 flex flex-col gap-4 sm:gap-6">
       {/* Header & Count */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 border-b border-[var(--border)] pb-4 sm:pb-5">
-        <div>
-          <span className="font-mono text-[10px] uppercase tracking-widest text-[var(--fg-muted)]">
-            Ledger Archive
-          </span>
-          <h2 className="font-display text-xl sm:text-3xl text-[var(--fg)] tracking-tight">
-            Trip History & Management
-          </h2>
-        </div>
+      <div className="flex items-center justify-between gap-3 sm:gap-4 border-b border-[var(--border)] pb-4 sm:pb-5">
+        <h2 className="font-display text-xl sm:text-3xl text-[var(--fg)] tracking-tight">
+          Trip History & Management
+        </h2>
 
-        <div className="flex items-center gap-2 font-mono text-xs text-[var(--fg-muted)]">
-          <span className="px-2.5 sm:px-3 py-1 rounded-full border border-[var(--border)] bg-[var(--fg)]/[0.03] text-[11px]">
-            {filteredTrips.length} / {trips.length} trips
+        <div className="flex items-center gap-2.5 font-mono text-xs text-[var(--fg-muted)] shrink-0">
+          <span className="tabular-nums text-[11px]">
+            {filteredTrips.length} of {trips.length} trips
           </span>
           {hasFilters && (
             <button
               type="button"
               onClick={clearAllFilters}
-              className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-1 rounded-full border border-[var(--border)] hover:bg-[var(--fg)]/5 text-[var(--fg)] transition-colors text-[11px]"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border border-[var(--border)] hover:bg-[var(--fg)]/5 text-[var(--fg)] transition-colors text-[11px]"
               style={{ minHeight: "32px" }}
             >
               <X size={12} /> Clear
@@ -389,7 +384,7 @@ export default function TripHistory({
                         )}
                       </td>
                       <td className="py-3.5 px-4 whitespace-nowrap">
-                        <span className={`inline-flex px-2.5 py-0.5 rounded-full border text-[10px] uppercase tracking-widest ${STATUS_BADGE[trip.payment_status] || STATUS_BADGE.Unpaid}`}>
+                        <span className={`inline-flex px-2 py-0.5 rounded-md border text-[10px] uppercase tracking-wider ${STATUS_BADGE[trip.payment_status] || STATUS_BADGE.Unpaid}`}>
                           {trip.payment_status}
                         </span>
                       </td>
@@ -467,7 +462,7 @@ export default function TripHistory({
                         <h4 className="font-display text-base text-[var(--fg)] mt-0.5 truncate">{trip.customer_name}</h4>
                       )}
                     </div>
-                    <span className={`shrink-0 px-2 py-0.5 rounded-full border text-[9px] uppercase tracking-widest ${STATUS_BADGE[trip.payment_status] || STATUS_BADGE.Unpaid}`}>
+                    <span className={`shrink-0 px-2 py-0.5 rounded-md border text-[9px] uppercase tracking-wider ${STATUS_BADGE[trip.payment_status] || STATUS_BADGE.Unpaid}`}>
                       {trip.payment_status}
                     </span>
                   </div>

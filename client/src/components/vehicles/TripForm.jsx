@@ -510,27 +510,26 @@ export default function TripForm({
       onSubmit={(e) => handleAction(editingTrip ? "save" : "bill", e)}
       className="rounded-2xl sm:rounded-3xl border border-[var(--border)] bg-white dark:bg-[#111] shadow-sm p-3.5 sm:p-8 flex flex-col gap-4 sm:gap-7"
     >
-      {/* Top Workbench Header + Readiness Chip */}
+      {/* Top Workbench Header */}
       <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] pb-3.5 sm:pb-5">
         <div className="min-w-0">
-          <div className="flex items-center gap-2 mb-0.5 sm:mb-1">
-            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[var(--fg)]/[0.06] border border-[var(--border)] font-mono text-[9px] sm:text-[10px] uppercase tracking-widest text-[var(--fg-muted)]">
-              <span className={`w-1.5 h-1.5 rounded-full ${editingTrip ? "bg-amber-400" : "bg-emerald-500"}`} />
-              {editingTrip ? `Editing ${editingTrip.bill_number}` : "Trip Dispatch Desk"}
-            </span>
-          </div>
+          {editingTrip && (
+            <p className="font-mono text-[10px] uppercase tracking-widest text-amber-500 mb-0.5">
+              Editing {editingTrip.bill_number}
+            </p>
+          )}
           <h2 className="font-display text-xl sm:text-3xl text-[var(--fg)] tracking-tight truncate">
             {editingTrip ? "Update Trip & Billing" : "Create a New Trip"}
           </h2>
         </div>
 
-        <div className="flex items-center gap-2 sm:gap-4 shrink-0">
-          {/* Compact mobile badge */}
+        <div className="flex items-center gap-2.5 sm:gap-4 shrink-0">
+          {/* Compact mobile completion readout */}
           <span
-            className={`sm:hidden px-2.5 py-1 rounded-full border font-mono text-[10px] uppercase tracking-widest ${
+            className={`sm:hidden font-mono text-[11px] tabular-nums tracking-wider ${
               completionChecks.done === completionChecks.total
-                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-500"
-                : "border-[var(--border)] bg-[var(--fg)]/[0.04] text-[var(--fg-muted)]"
+                ? "text-emerald-500 font-medium"
+                : "text-[var(--fg-muted)]"
             }`}
           >
             {completionChecks.done}/{completionChecks.total}
@@ -1121,7 +1120,7 @@ export default function TripForm({
                 <Wallet size={12} />
                 <span>Payment Recording</span>
               </div>
-              <span className={`px-2.5 py-0.5 rounded-full border font-mono text-[10px] uppercase tracking-widest ${statusBadgeStyle}`}>
+              <span className={`px-2 py-0.5 rounded-md border font-mono text-[10px] uppercase tracking-wider ${statusBadgeStyle}`}>
                 {derivedPaymentStatus}
               </span>
             </div>

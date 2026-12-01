@@ -324,6 +324,59 @@ export default function VehiclesPage() {
     return cleanup;
   }, [loading]);
 
+  // Lightweight background sync for trips + summary + vehicles (never blocks saving/celebration UX)
+  const syncTripsInBackground = useCallback(() => {
+    if (!canView) return;
+    Promise.all([
+      api.getVehicles().catch(() => null),
+      api.getTrips().catch(() => null),
+      api.getTripSummary().catch(() => null),
+    ]).then(([vehRes, tripRes, sumRes]) => {
+      if (Array.isArray(vehRes)) setVehicles(vehRes);
+      if (Array.isArray(tripRes)) setTrips(tripRes);
+      if (sumRes && typeof sumRes === "object") setSummary(sumRes);
+    });
+  }, [canView]);
+
+  const applyTripMutationLocally = useCallback((mutatedTrip, mode = "create") => {
+    if (!mutatedTrip) return;
+    const todayStr = new Date().toISOString().split("T")[0];
+
+    setTrips((prev) => {
+      let next;
+      if (mode === "delete") {
+        next = prev.filter((t) => t.id !== mutatedTrip.id);
+      } else if (mode === "update") {
+        next = prev.map((t) => (t.id === mutatedTrip.id ? mutatedTrip : t));
+      } else {
+        next = [mutatedTrip, ...prev.filter((t) => t.id !== mutatedTrip.id)];
+      }
+
+      setSummary({
+        totalTrips: next.length,
+        todayTrips: next.filter((t) => String(t.trip_date).slice(0, 10) === todayStr).length,
+        totalRevenue: next.reduce((s, t) => s + (Number(t.final_amount) || 0), 0),
+        pendingPayments: next.reduce((s, t) => s + (Number(t.remaining_balance) || 0), 0),
+      });
+
+      return next;
+    });
+
+    if (mode === "create" && mutatedTrip.vehicle_id) {
+      setVehicles((prev) =>
+        prev.map((v) =>
+          v.id === mutatedTrip.vehicle_id
+            ? {
+                ...v,
+                trip_count: Number(v.trip_count || 0) + 1,
+                total_revenue: Number(v.total_revenue || 0) + Number(mutatedTrip.final_amount || 0),
+              }
+            : v
+        )
+      );
+    }
+  }, []);
+
   const handleSaveTrip = async (payload) => {
     if (submitting) return;
     if (editingTrip) {
@@ -336,7 +389,7 @@ export default function VehiclesPage() {
     try {
       if (editingTrip) {
         const res = await api.updateTrip(editingTrip.id, payload);
-        await loadAll();
+        applyTripMutationLocally(res.trip, "update");
         setEditingTrip(null);
         setConfirmMode("updated");
         setConfirmedTrip(res.trip);
@@ -351,9 +404,10 @@ export default function VehiclesPage() {
           primaryActionLabel: "Open Bill",
           onPrimaryAction: () => handleOpenOrGenerateBill(res.trip),
         });
+        syncTripsInBackground();
       } else {
         const res = await api.createTrip({ ...payload, generateBill: false });
-        await loadAll();
+        applyTripMutationLocally(res.trip, "create");
         setConfirmMode("created");
         setConfirmedTrip(res.trip);
         setResetSignal((s) => s + 1);
@@ -367,6 +421,7 @@ export default function VehiclesPage() {
           primaryActionLabel: "Generate Bill",
           onPrimaryAction: () => handleOpenOrGenerateBill(res.trip),
         });
+        syncTripsInBackground();
       }
     } catch (err) {
       toast(err.message || "Failed to save trip", "error");
@@ -380,6 +435,7 @@ export default function VehiclesPage() {
     setSubmitting(true);
     try {
       const res = await api.createTrip({ ...payload, generateBill: true });
+      applyTripMutationLocally(res.trip, "create");
       toast("Bill generated successfully", "success");
       setConfirmMode("created");
       setConfirmedTrip(res.trip);
@@ -390,7 +446,7 @@ export default function VehiclesPage() {
         payments: res.payments || [],
         justGenerated: true,
       });
-      await loadAll();
+      syncTripsInBackground();
     } catch (err) {
       toast(err.message || "Failed to generate bill", "error");
     } finally {
@@ -402,8 +458,9 @@ export default function VehiclesPage() {
     try {
       const res = await api.generateTripBill(trip.id);
       if (!res.alreadyGenerated) {
+        applyTripMutationLocally(res.trip, "update");
         toast("Bill generated successfully", "success");
-        await loadAll();
+        syncTripsInBackground();
       }
       setInvoiceState({
         open: true,
@@ -429,7 +486,8 @@ export default function VehiclesPage() {
     if (!checkPerm("vehicles", "edit")) return null;
     try {
       const res = await api.recordTripPayment(tripId, body);
-      await loadAll({ silent: true });
+      applyTripMutationLocally(res.trip, "update");
+      syncTripsInBackground();
       setCelebration({
         open: true,
         title: "Payment Recorded!",
@@ -454,10 +512,11 @@ export default function VehiclesPage() {
     if (!checkPerm("vehicles", "delete")) return;
     try {
       await api.deleteTrip(id);
+      applyTripMutationLocally({ id }, "delete");
       toast("Trip deleted", "success");
       if (editingTrip?.id === id) setEditingTrip(null);
       if (confirmedTrip?.id === id) setConfirmedTrip(null);
-      await loadAll();
+      syncTripsInBackground();
     } catch (err) {
       toast(err.message || "Failed to delete trip", "error");
     }
@@ -507,14 +566,8 @@ export default function VehiclesPage() {
   return (
     <main ref={pageRef} className="container mx-auto px-3 sm:px-6 md:px-12 flex flex-col gap-4 sm:gap-10">
       {/* Page Header */}
-      <header className="flex items-end justify-between gap-3 border-b border-[var(--border)] pb-4 sm:pb-8">
+      <header className="flex items-center sm:items-end justify-between gap-3 border-b border-[var(--border)] pb-4 sm:pb-7">
         <div className="min-w-0">
-          <div className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 py-1 rounded-full border border-[var(--border)] bg-[var(--fg)]/[0.03] font-mono text-[9px] sm:text-[10px] uppercase tracking-widest text-[var(--fg-muted)] mb-2 sm:mb-3">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-            <span>Fleet Dispatch</span>
-            <span className="opacity-30">/</span>
-            <span>{vehicles.filter((v) => v.status !== "inactive").length} Ready</span>
-          </div>
           <h1
             data-gsap-hero-title
             className="font-display tracking-tight text-[var(--fg)] leading-tight"

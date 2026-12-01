@@ -262,7 +262,6 @@ export default function TripInvoiceModal({
               </div>
               <div>
                 <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-widest text-[var(--fg-muted)]">
-                  <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500" />
                   <span>{justGenerated ? "Bill Generated & Verified" : "Invoice Preview"}</span>
                   <span className="opacity-40">·</span>
                   <span className="text-[var(--fg)]">{cipherBillNo || trip.bill_number}</span>
