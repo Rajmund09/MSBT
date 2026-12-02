@@ -8,31 +8,34 @@ This system completely digitizes manual ledger keeping, trip sheets, registers, 
 
 ## 🏗️ Project Architecture & File Structure
 
-This project is structured as a professional, monorepo-style codebase separating concerns cleanly:
+This project is structured as a monorepo-style codebase separating frontend, backend API, and database schemas cleanly:
 
 ```
 MSBT/
-├── package.json                   # Root orchestrator (runs frontend & backend concurrently)
-├── README.md                      # Core documentation and guide
-├── deploy.sh                      # Ubuntu + Oracle Cloud Free Tier deployment script
-├── database/                      # DB schemas and migrations
-│   ├── schema.sql                 # Production PostgreSQL schema
-│   ├── sqlite_schema.sql          # Local SQLite development schema
-│   └── seed.sql                   # Initial master & testing seeds
-├── server/                        # Express.js API Backend
-│   ├── package.json               # Backend dependencies
-│   ├── server.js                  # Express API Server entrypoint
-│   ├── config/                    # DB adapters (Auto-switching SQLite / Postgres)
-│   ├── controllers/               # Business logic & controllers
-│   ├── middleware/                # Auth (JWT), RBAC, input validation
-│   └── routes/                    # API Routing definitions
-└── client/                        # Next.js Frontend (App Router)
-    ├── package.json               # Client dependencies
-    └── src/                       # Frontend source files
-        ├── app/                   # Next.js App Router pages & layouts
-        ├── components/            # Reusable UI widgets, layouts, and animations
-        ├── contexts/              # Global state (Auth, Interaction, Toast)
-        └── utils/                 # API integrations, export, and canvas utilities
+├── package.json                          # Root orchestrator (runs frontend & backend concurrently)
+├── README.md                             # Core documentation and engineering guide
+├── deploy.sh                             # Ubuntu + Oracle Cloud Free Tier deployment script
+├── database/                             # DB schemas & Supabase RLS/feature migrations
+│   ├── schema.sql                        # Production PostgreSQL schema
+│   ├── sqlite_schema.sql                 # Local SQLite development schema
+│   ├── seed.sql                          # Initial master & testing seeds
+│   ├── 001_enable_rls_customers.sql      # Supabase RLS policy for customers
+│   ├── 002_enable_rls_remaining.sql      # Supabase RLS policies for core tables
+│   └── 003_vehicle_trip_management.sql   # Vehicles, trips & trip_payments schema + RLS
+├── server/                               # Express.js API Backend
+│   ├── package.json                      # Backend dependencies
+│   ├── server.js                         # Express API Server entrypoint
+│   ├── config/                           # DB adapter (`db.js`: auto-switching SQLite / Postgres)
+│   ├── controllers/                      # Auth, Dashboard, Customers, Seasons, Entries, Payments, Tasks, Vehicles
+│   ├── middleware/                       # Auth (JWT), RBAC + burst cache, input validation
+│   └── routes/                           # `/api/auth`, `/customers`, `/seasons`, `/entries`, `/payments`, `/dashboard`, `/tasks`, `/vehicles`
+└── client/                               # Next.js 16 Frontend (App Router)
+    ├── package.json                      # Client dependencies
+    └── src/                              # Frontend source files
+        ├── app/                          # App Router pages (dashboard, customers, vehicles, calendar, users, seasons, entries, payments, analytics, billing, audit, account, login)
+        ├── components/                   # Reusable UI widgets, modals, GSAP/Framer motion & vehicle workspace components
+        ├── contexts/                     # Global state (Auth, Interaction, Toast)
+        └── utils/                        # Cached API client (`api.js`), export & canvas/PDF utilities
 ```
 
 ---
@@ -50,12 +53,15 @@ npm run install:all
 ```
 
 ### 2. Run Local Development (Zero-Config)
-By default, the server switches to a local SQLite database if no database environment variables are set. Simply run:
+By default, the server switches to a local SQLite database (`database/msbt.db`) if PostgreSQL environment variables are not set. Simply run:
 ```bash
 npm run dev
 ```
 - **Frontend URL**: `http://localhost:3000` (Next.js dev server)
 - **Backend API**: `http://localhost:5000` (Express server)
+
+### 3. Production Database (PostgreSQL / Supabase)
+When deploying with `DB_TYPE=postgres`, ensure the base schema (`database/schema.sql`) and incremental SQL migrations (`001_enable_rls_customers.sql`, `002_enable_rls_remaining.sql`, `003_vehicle_trip_management.sql`) have been executed in Supabase.
 
 > **Note:** The root `dev` script uses `next dev --webpack` (not Turbopack). See the [Development Performance Diagnosis](#-development-performance-diagnosis-report) section below for the full rationale.
 
@@ -64,24 +70,33 @@ npm run dev
 ## 🔌 Core Tech Stack & Infrastructure Features
 
 ### 🔀 Auto-Switching Database Adapter (`db.js`)
-The database module (`server/config/db.js`) provides an intelligent database interface:
-- **SQLite (Local Development)**: Fallback database using local file storage (`database/msbt.db`) enabling developers to get started immediately without installing databases.
-- **PostgreSQL (Production/Vercel)**: Automatically engages when `DB_TYPE=postgres` is set. Optimized for serverless environments (e.g. Vercel) by maintaining a strict connection limit (`max: 2`), rapid idle timeouts (`15s`), and short connection timeouts (`3s`) to prevent Supabase/PostgreSQL connection pool exhaustion.
-- **Dynamic Query Translation**: Translates SQL syntax in real time. Plural `?` placeholders are dynamically rewritten to indexed `$1, $2` parameters for Postgres, and SQLite `strftime` calls are automatically translated into `TO_CHAR` functions.
-- **Exponential Backoff Connection Retry**: Retries PostgreSQL connections with exponential backoff on serverless cold starts.
+The database module (`server/config/db.js`) provides a unified SQL adapter across local and cloud environments:
+- **SQLite (Local Development)**: Zero-config local file storage (`database/msbt.db`) allowing developers to run the full stack immediately.
+- **PostgreSQL (Production/Vercel)**: Automatically engages when `DB_TYPE=postgres` is set. Tuned for serverless concurrency with a connection pool limit (`max: 8`), rapid idle timeouts (`15s`), and `5s` connection timeouts so parallel controller queries do not queue behind socket limits.
+- **Dynamic Query Translation**: Rewrites `?` placeholders into indexed `$1, $2` parameters for Postgres and translates SQLite date helpers (`strftime`) into Postgres `TO_CHAR` equivalents.
+- **Exponential Backoff Connection Retry**: Retries PostgreSQL queries with exponential backoff across serverless cold starts.
+
+### ⚡ Full-Stack Latency & Caching Architecture
+- **Auth & RBAC Burst Cache (`server/middleware/auth.js`)**: Combines user status and permission loading into one query with a short `2500ms` TTL burst cache, reusing loaded permissions in `requirePermission` and immediately invalidating cached entries on user updates or deletions.
+- **Parallelized Controller Reads (`Promise.all`)**: Dashboard, Analytics, Customers, Seasons, Calendar Tasks, Entries, Payments, and Vehicles execute independent aggregate queries concurrently and resolve N+1 season breakdowns via bulk `GROUP BY` queries.
+- **Client GET Deduplication & Cache (`client/src/utils/api.js`)**: Deduplicates simultaneous identical `GET` requests in flight, serves cacheable reads from a `10s` TTL memory cache, and automatically clears the cache on any `POST`, `PUT`, `DELETE`, or session change.
+- **Non-Blocking Workspace Updates**: Vehicle trip saves, edits, payments, and bill generation update local UI state immediately and refresh trip data cleanly in the background.
 
 ### 🏗️ Auto-Migrations & Verification
-The database adapter automatically audits and runs table creation and update operations on startup:
-- Validates that the core tables (`users`, `seasons`, `customers`, `entries`, `payments`, `invoices`, `audit_logs`, `tasks`) exist.
-- Dynamically performs table alterations if columns (like `permissions` or `profile_photo` in `users`) are missing.
-- Automatically updates entries' check constraints to seamlessly support newer entry types.
+On startup, the adapter verifies core tables (`users`, `seasons`, `customers`, `entries`, `payments`, `invoices`, `audit_logs`, `tasks`) as well as vehicle dispatch tables (`vehicles`, `trips`, `trip_payments`), alters missing columns safely, and seeds default fleet vehicles in local development.
 
 ---
 
 ## ✨ Business Operations & Ledger Features
 
+### 🚛 Vehicle & Trip Management Workspace (`/vehicles`)
+- **Dedicated Fleet Dispatch**: Pre-configured and custom fleet vehicles with driver links to `/users` staff accounts, customer directory integration (`/customers`), and optional season linking (`/seasons`).
+- **Dual Billing Modes**: Supports both **Fixed Rate** trips and **Per Kilometer** calculations with live distance estimation (`/api/vehicles/distance`) and map location autocomplete/reverse-geocoding (`/api/vehicles/reverse-geocode`).
+- **Inline Trip Payments & Invoice PDFs**: Track `Unpaid`, `Partial`, and `Paid` balances directly inside trip rows or dispatch forms, and generate printable A4 trip invoices and downloadable PDFs.
+- **Connected ERP Reporting**: Cross-links vehicle metrics, driver trip counts, and optional season or Monthly/Yearly period filters across Dashboard, Customers, Calendar, Seasons, Staff, and Analytics.
+
 ### ⏱️ Per-Minute Billing Engine & Calculations
-To accommodate diverse machinery and labor logging, the system supports highly granular calculation modes for entries:
+To accommodate diverse machinery and labor logging, the entries module supports granular calculation modes:
 - **Trip**: Used for transportation services (e.g., tractor trips). Total = `Quantity (No. of Trips) * Rate per Trip`.
 - **Trade**: Used for commodities and trade goods. Total = `Quantity (Quintals/Units) * Rate per Unit`.
 - **Minute**: Used for precise machine or labor logging in minutes. Total = `Quantity (Minutes) * Rate per Minute`.
@@ -96,45 +111,41 @@ The customer phone number is optional (`phone` value defaults to an empty string
 
 ### 📄 Devotional Billing Receipts (A4 Print & PDF)
 - **जय श्री श्याम Header**: Renders a professional, standard invoice layout with a traditional devotional invocation header ("॥ जय श्री श्याम ॥") honoring trading custom.
-- **A4 PDF Download**: Utilizes Client-side `html2canvas` and `jsPDF` for pixel-perfect generation of invoice sheets.
-- **Tailored CSS Print Stylesheet**: Includes page-break controls and elements visibility styling so using standard browser print (`Ctrl+P`) isolates the invoice container on clean A4 printable pages with signature fields.
+- **A4 PDF Download**: Utilizes client-side `html2canvas` and `jsPDF` for crisp A4 generation of both seasonal customer bills and vehicle trip invoices across desktop and mobile viewports.
+- **Tailored CSS Print Stylesheet**: Includes page-break controls and element visibility styling so standard browser print (`Ctrl+P`) isolates the invoice container cleanly with signature fields.
 
 ---
 
 ## 🎨 Premium UI/UX & Interaction Design
 
-- **Adaptive Tooltip System**: The custom `AdaptiveTooltip` component intelligently shifts styles based on the user's hardware:
-  - **Desktop (Hover)**: Displays a lightweight, floating tooltip text balloon.
-  - **Mobile (Touch)**: Displays an elegant, bottom-sheet slide-up panel triggered by long-pressing an element, complying with mobile gestures.
-- **Warm Alabaster & Midnight Obsidian Themes**: Uses custom eye-friendly canvas backdrops: `#f6f5f0` (warm alabaster linen) and `#0a0b10` (midnight obsidian) rather than raw black and white to increase depth.
-- **Cinematic Pixel Wipes**: Canvas-based transition animations engineered to run at a hardware-accelerated 60fps without causing layout shifts or double scrollbars.
+- **Adaptive Tooltip System**: The custom `AdaptiveTooltip` component shifts styles based on the user's hardware:
+  - **Desktop (Hover)**: Displays a lightweight floating tooltip balloon.
+  - **Mobile (Touch)**: Displays a bottom-sheet slide-up panel triggered by long-pressing an element.
+- **Warm Alabaster & Midnight Obsidian Themes**: Uses eye-friendly canvas backdrops (`#f6f5f0` warm alabaster linen and `#0a0b10` midnight obsidian) across dark and light modes.
+- **Crisp Route Transitions & Smooth Scroll**: Replaced heavy full-screen canvas wipes with non-blocking `0.16s` opacity transitions paired with responsive desktop Lenis inertia (`lerp: 0.16`, `duration: 0.9`) and native touch scrolling on mobile.
+- **Mobile-First Compact Workspaces**: Responsive layouts condense dispatch forms, summary grids, and trip cards cleanly on small screens while presenting full multi-column tables and side-by-side panels on laptops.
 - **Data Export Center**: Exports entries dynamically through a wizard supporting Full Exports, Customer-wise Exports, and Season-wise Exports to formatted CSV or Excel files.
 
 ---
 
 ## 🛡️ Security Features
-- **RBAC (Role-Based Access Control)**: Enforces specific permission checks for Owner, Co-Owner, Manager, Accountant, and Employee roles.
-- **Parametrized Queries**: Fully protects the application against SQL injection.
-- **Audit Logs**: Immutable activity tracing logs logged to the `audit_logs` table for all modifications (creating/deleting entries, updating payments, altering customers).
-- **Helmet Security**: Integrated Helmet middleware to set secure HTTP headers.
+- **RBAC (Role-Based Access Control)**: Enforces granular permission checks (`view`, `create`, `edit`, `delete`, etc.) across all modules including Vehicle & Trip Management for Owner, Co-Owner, Manager, Accountant, and Employee roles.
+- **Supabase Row Level Security (RLS)**: Incremental SQL migrations (`001`–`003`) enable RLS and `service_role` policies across all tables in PostgreSQL.
+- **Parameterized Queries**: Protects database queries against SQL injection across SQLite and Postgres adapters.
+- **Audit Logs**: Immutable activity records logged to `audit_logs` for entries, payments, customers, seasons, vehicles, and trips.
+- **Helmet Security**: Sets secure HTTP headers via Helmet middleware.
 
 ---
 
 ## 🆕 Recent Performance & UX Upgrades
 
-- **⚡ N+1 Database Resolution:** Optimized the customer listing endpoint (`/api/customers`) by aggregating customer revenue and collections into bulk SQL queries, dropping database connections from `1 + 8*N` down to a flat 5 queries, eliminating Vercel's 5-second serverless execution timeouts.
-- **📅 Dashboard Season Filtering:** Added an interactive season selector to the main dashboard. Users can filter counters, active customer summaries, and metrics cards (Total Revenue, Collected, and Outstanding) by season, defaulting to a unified global "All Seasons" view.
-- **⌨️ Keyboard-Driven Select Dropdowns:** Enhanced the custom `Select` component with a type-ahead keyboard filtering mechanism. Without an intrusive visible search bar, users can type options to search, navigate with `Enter` / `Backspace`, and clear their typed query automatically after 1.5 seconds of inactivity.
-- **📊 Adaptive Chart Themeing & Layouts:** Refactored the Analytics dashboard widgets using dynamic CSS theme variables (`var(--fg)`, `var(--fg-muted)`, `var(--border)`). Ensured the Pie Chart container utilizes block-allocated dimensions to prevent responsive container width collapses.
-- **📌 Standing Entry Modals:** Modified "Add Entry" modals to remain open for rapid, repetitive entries. Submitting a new record updates the data grid in the background and clears only `quantity` and `description` fields, while preserving chosen metadata (customer, season, rate, and entry date) until dismissed.
-- **🔐 Auth Session Persistence Fix:** Fixed a critical bug where any server-side error (HTTP 500) would silently call `clearSession()` and wipe the user's "Keep Me Signed In" token from `localStorage`. The fix now discriminates between genuine auth failures (`401`/`403`) which correctly force re-login, and transient server errors (`500`, network failures) which preserve the session and cached user state.
-- **🎞️ Dashboard Number Scramble Animation:** Added a text-decryption/scramble effect on all seven metric numbers (Total Revenue, Collected, Outstanding, Today Revenue, Today Collected, Customers, Total Entries). The animation fires exclusively on the number content — not the card, border, label, or icon — whenever the season filter changes, providing clear visual feedback that data is refreshing.
-- **🖼️ Dynamic User Favicon:** The application now dynamically overrides the default Next.js tab icon with the authenticated user's profile photo. The system aggressively clears default icon links before injecting the dynamic user icon, providing a highly personalized workspace feel.
-- **⚡ Loader & Transition Optimization:** Bypassed the heavy 4-5 second cinematic 3D MSBT loader and disabled the 1-second pixelated wipe transition on page changes. This drastically improves perceived performance and provides an instantaneous, snappy feel on every short interaction and route navigation.
-- **🖱️ Immediate Navigation Response:** Fixed a "double-click" requirement on the Floating Navigation bar. By intercepting the click events and enforcing an immediate `router.push()` alongside the menu-close animation, route changes are no longer swallowed or aborted by Framer Motion's `AnimatePresence` unmounting cycle.
-- **Bug Fix & Restoration (July 11, 2026):** Restored the `PixelTransition` canvas wipe animation on route changes that was inadvertently omitted from the layout provider, and fixed a critical runtime crash (`idx is not defined`) occurring during menu navigation in the `FloatingNav` component. The pixel transition duration was also slightly increased to 1200ms for a smoother effect.
-- **🗑️ Season Deletion & Cascading Cleanup (July 29, 2026):** Implemented a complete deletion workflow for seasons. Users can now permanently delete a season from the dashboard using the newly integrated Trash action, accompanied by a destructive confirmation dialogue. To ensure data integrity and prevent orphaned records, the backend utilizes an atomic database transaction to cascade the deletion—securely wiping all associated entries and payments before removing the season itself, alongside comprehensive audit logging.
-- **📱 Mobile Billing UX & PDF Fix (August 08, 2026):** Resolved an issue where downloading an invoice PDF from a mobile device resulted in a vertically clipped (half-width) document. The PDF generation engine now temporarily forces a fixed 800px desktop viewport width within `html2canvas`'s cloned iframe during generation, guaranteeing a pixel-perfect A4 replica regardless of the host device's screen size. Additionally, the signature block alignment was unified to a persistent side-by-side layout across all breakpoints.
+- **🚛 Vehicle & Trip Management Module (Nov–Dec 2026):** Launched `/vehicles` with fleet management, fixed & per-km trip dispatch, distance lookup, inline payment tracking, printable A4 invoices (`TripInvoiceModal`), GSAP vehicle motion, and bidirectional links across Dashboard, Customers, Calendar, Staff, Seasons, and Analytics (with optional season and Monthly/Yearly period filters).
+- **⚡ End-to-End Online Latency Optimization:** Combined `verifyToken` + permission queries with a 2.5s burst cache, raised Postgres pool `max` to `8`, parallelized controller queries across 7 backend modules via `Promise.all`, eliminated N+1 season queries, added client `GET` deduplication/10s cache in `api.js`, and switched route transitions to lightweight `0.16s` fades.
+- **✨ Capsule-Free Editorial UI Cleanup:** Removed decorative status eyebrow pills and pulsing dot badges in headers/cards, standardized status indicators to compact rectangular ERP tags, and polished mobile and desktop workspace alignment.
+- **📱 Mobile Billing UX & PDF Fix (August 08, 2026):** Forced an 800px desktop viewport width within `html2canvas`'s cloned iframe during PDF generation so mobile invoice PDFs export cleanly at full A4 scale with side-by-side signatures.
+- **🗑️ Season Deletion & Cascading Cleanup (July 29, 2026):** Added atomic transaction-backed season deletion cleaning up associated entries and payments safely with audit logging.
+- **⚡ N+1 Database Resolution & Session Persistence:** Aggregated customer revenue/collections into bulk SQL queries and preserved sessions across transient HTTP 500 responses, clearing stored tokens only on `401`/`403` auth errors.
+- **🖱️ Standing Entry Modals & Type-Ahead Select:** Kept entry modals open for rapid batch entry and added keyboard type-ahead search in `Select` dropdowns alongside adaptive chart variables and metric scramble animations.
 
 ---
 
