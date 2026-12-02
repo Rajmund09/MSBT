@@ -4,6 +4,7 @@ const vehicleController = require('../controllers/vehicleController');
 const { verifyToken, requirePermission } = require('../middleware/auth');
 
 // Trip & Billing routes (specific paths first)
+router.get('/approx-location', verifyToken, requirePermission('vehicles', 'view'), vehicleController.getApproxLocation);
 router.get('/reverse-geocode', verifyToken, requirePermission('vehicles', 'view'), vehicleController.reverseGeocode);
 router.get('/places', verifyToken, requirePermission('vehicles', 'view'), vehicleController.searchPlaces);
 router.get('/distance', verifyToken, requirePermission('vehicles', 'view'), vehicleController.estimateDistance);

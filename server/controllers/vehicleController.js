@@ -1015,7 +1015,10 @@ function haversineKm(lat1, lon1, lat2, lon2) {
   return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-async function fetchNominatimOne(q, withIndiaBias = true) {
+const GEO_TIMEOUT_MS = 2600;
+const OSRM_TIMEOUT_MS = 3200;
+
+async function fetchNominatimOne(q, withIndiaBias = true, timeoutMs = GEO_TIMEOUT_MS) {
   try {
     const url =
       `https://nominatim.openstreetmap.org/search?format=json&limit=1` +
@@ -1023,7 +1026,7 @@ async function fetchNominatimOne(q, withIndiaBias = true) {
       `&q=${encodeURIComponent(q)}`;
     const response = await fetch(url, {
       headers: GEO_HEADERS,
-      signal: AbortSignal.timeout(4500),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) return null;
     const rows = await response.json();
@@ -1037,12 +1040,12 @@ async function fetchNominatimOne(q, withIndiaBias = true) {
   }
 }
 
-async function fetchPhotonCandidates(q, limit = 5) {
+async function fetchPhotonCandidates(q, limit = 5, timeoutMs = GEO_TIMEOUT_MS) {
   try {
     const url = `https://photon.komoot.io/api/?limit=${limit}&lat=20.2&lon=84.4&q=${encodeURIComponent(q)}`;
     const response = await fetch(url, {
       headers: GEO_HEADERS,
-      signal: AbortSignal.timeout(4500),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) return [];
     const data = await response.json();
@@ -1073,10 +1076,10 @@ async function fetchPhotonCandidates(q, limit = 5) {
   }
 }
 
-async function fetchOpenMeteoMatch(placeName, regionHint = '') {
+async function fetchOpenMeteoMatch(placeName, regionHint = '', timeoutMs = GEO_TIMEOUT_MS) {
   try {
     const url = `https://geocoding-api.open-meteo.com/v1/search?count=5&language=en&format=json&name=${encodeURIComponent(placeName)}`;
-    const response = await fetch(url, { signal: AbortSignal.timeout(4500) });
+    const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
     if (!response.ok) return null;
     const data = await response.json();
     const results = (Array.isArray(data?.results) ? data.results : []).filter(
@@ -1120,47 +1123,50 @@ async function geocodePlace(query) {
   const parts = clean.split(',').map((p) => p.trim()).filter(Boolean);
   const primary = parts[0] || clean;
   const regionHint = parts.slice(1).join(', ');
+  const hasOdisha = clean.toLowerCase().includes('odisha');
+  const odishaQuery = hasOdisha ? clean : `${clean}, Odisha`;
 
-  // 1. Exact / India-biased Nominatim + Photon
+  // Wave 1: query Nominatim, Photon, and Open-Meteo concurrently so slow/rate-limited providers don't stack
+  const [nominatimExact, photonOdisha, photonExact, meteoDirect] = await Promise.all([
+    fetchNominatimOne(clean, true, GEO_TIMEOUT_MS),
+    fetchPhotonCandidates(odishaQuery, 1, GEO_TIMEOUT_MS),
+    hasOdisha ? Promise.resolve([]) : fetchPhotonCandidates(clean, 1, GEO_TIMEOUT_MS),
+    fetchOpenMeteoMatch(primary, regionHint, GEO_TIMEOUT_MS),
+  ]);
+
   let resolved =
-    (await fetchNominatimOne(clean, true)) ||
-    (await fetchPhotonCandidates(clean, 1))[0] ||
+    nominatimExact ||
+    photonOdisha[0] ||
+    photonExact[0] ||
+    meteoDirect ||
     null;
 
-  // 2. Try with ", Odisha, India" bias if user omitted state
-  if (!resolved && !clean.toLowerCase().includes('odisha')) {
-    resolved =
-      (await fetchNominatimOne(`${clean}, Odisha, India`, true)) ||
-      (await fetchPhotonCandidates(`${clean}, Odisha`, 1))[0] ||
-      null;
-  }
-
-  // 3. Open-Meteo town/village lookup (respecting regionHint if supplied)
+  // Wave 2: district/state fallback or global lookup only if Wave 1 returned nothing
   if (!resolved) {
-    resolved = await fetchOpenMeteoMatch(primary, regionHint);
-  }
-
-  // 4. Fallback to district/town part (e.g. "Gungunia, Kalahandi" -> "Kalahandi, Odisha")
-  if (!resolved && parts.length > 1) {
-    const regionQuery = parts.slice(1).join(', ');
-    const regionMatch =
-      (await fetchNominatimOne(`${regionQuery}, Odisha, India`, true)) ||
-      (await fetchNominatimOne(regionQuery, true)) ||
-      (await fetchPhotonCandidates(`${regionQuery}, Odisha`, 1))[0] ||
-      (await fetchPhotonCandidates(regionQuery, 1))[0] ||
-      (await fetchOpenMeteoMatch(regionQuery, ''));
-    if (regionMatch) {
-      resolved = {
-        ...regionMatch,
-        approximate: true,
-        matchedFallback: regionQuery,
-      };
+    if (parts.length > 1) {
+      const regionQuery = parts.slice(1).join(', ');
+      const [regNom, regPhoton, regMeteo] = await Promise.all([
+        fetchNominatimOne(`${regionQuery}, Odisha, India`, true, 2200),
+        fetchPhotonCandidates(`${regionQuery}, Odisha`, 1, 2200),
+        fetchOpenMeteoMatch(regionQuery, '', 2200),
+      ]);
+      const regionMatch = regNom || regPhoton[0] || regMeteo;
+      if (regionMatch) {
+        resolved = {
+          ...regionMatch,
+          approximate: true,
+          matchedFallback: regionQuery,
+        };
+      }
+    } else if (!hasOdisha) {
+      const [odishaNom, globalNom] = await Promise.all([
+        fetchNominatimOne(`${clean}, Odisha, India`, true, 2200),
+        fetchNominatimOne(clean, false, 2200),
+      ]);
+      resolved = odishaNom || globalNom || null;
+    } else {
+      resolved = await fetchNominatimOne(clean, false, 2200);
     }
-  }
-
-  // 5. Global Nominatim last resort
-  if (!resolved) {
-    resolved = await fetchNominatimOne(clean, false);
   }
 
   if (resolved) {
@@ -1178,8 +1184,69 @@ exports.searchPlaces = async (req, res) => {
   if (q.length < 2) {
     return res.json([]);
   }
-  const candidates = await fetchPhotonCandidates(q, 5);
+  const candidates = await fetchPhotonCandidates(q, 5, 2500);
   res.json(candidates);
+};
+
+function getClientIpFromReq(req) {
+  const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  const realIp = String(req.headers['x-real-ip'] || '').trim();
+  const raw = forwarded || realIp || req.ip || '';
+  const cleaned = raw.replace(/^::ffff:/i, '');
+  if (
+    !cleaned ||
+    cleaned === '::1' ||
+    cleaned === '127.0.0.1' ||
+    cleaned.startsWith('10.') ||
+    cleaned.startsWith('192.168.') ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(cleaned)
+  ) {
+    return '';
+  }
+  return cleaned;
+}
+
+exports.getApproxLocation = async (req, res) => {
+  const ip = getClientIpFromReq(req);
+  const ipWhoUrl = ip ? `https://ipwho.is/${encodeURIComponent(ip)}` : 'https://ipwho.is/';
+  const ipApiUrl = ip ? `https://ipapi.co/${encodeURIComponent(ip)}/json/` : 'https://ipapi.co/json/';
+
+  try {
+    const [whoRes, apiRes] = await Promise.all([
+      fetch(ipWhoUrl, { headers: GEO_HEADERS, signal: AbortSignal.timeout(2400) })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+      fetch(ipApiUrl, { headers: GEO_HEADERS, signal: AbortSignal.timeout(2400) })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+    ]);
+
+    if (whoRes && whoRes.success !== false && Number.isFinite(Number(whoRes.latitude)) && Number.isFinite(Number(whoRes.longitude))) {
+      const label = [whoRes.city, whoRes.region].filter(Boolean).join(', ') || 'Current Network Area';
+      return res.json({
+        lat: Number(whoRes.latitude),
+        lon: Number(whoRes.longitude),
+        label,
+        source: 'network_approx',
+        approximate: true,
+      });
+    }
+
+    if (apiRes && !apiRes.error && Number.isFinite(Number(apiRes.latitude)) && Number.isFinite(Number(apiRes.longitude))) {
+      const label = [apiRes.city, apiRes.region].filter(Boolean).join(', ') || 'Current Network Area';
+      return res.json({
+        lat: Number(apiRes.latitude),
+        lon: Number(apiRes.longitude),
+        label,
+        source: 'network_approx',
+        approximate: true,
+      });
+    }
+
+    res.status(503).json({ error: 'Unable to detect network location. Please enter From location manually.' });
+  } catch (_) {
+    res.status(503).json({ error: 'Unable to detect network location. Please enter From location manually.' });
+  }
 };
 
 exports.reverseGeocode = async (req, res) => {
@@ -1193,29 +1260,45 @@ exports.reverseGeocode = async (req, res) => {
   const fallbackLabel = `Current Location (${lat.toFixed(4)}, ${lon.toFixed(4)})`;
 
   try {
-    const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&zoom=14&addressdetails=1`;
-    const response = await fetch(url, {
-      headers: GEO_HEADERS,
-      signal: AbortSignal.timeout(5500),
-    });
-    if (!response.ok) {
-      return res.json({ label: fallbackLabel, lat, lon, source: 'coordinates' });
-    }
-    const data = await response.json();
-    const addr = data?.address || {};
-    const primary =
-      addr.village ||
-      addr.town ||
-      addr.city ||
-      addr.suburb ||
-      addr.municipality ||
-      addr.county ||
-      addr.state_district;
-    const secondary = addr.state_district !== primary ? (addr.state_district || addr.state) : addr.state;
-    const concise = [primary, secondary].filter(Boolean).join(', ');
-    const label = concise || data?.display_name?.split(',').slice(0, 2).join(',').trim() || fallbackLabel;
+    const nomUrl = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&zoom=14&addressdetails=1`;
+    const photonUrl = `https://photon.komoot.io/reverse?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`;
 
-    res.json({ label, lat, lon, source: 'nominatim' });
+    const [nomData, photonData] = await Promise.all([
+      fetch(nomUrl, { headers: GEO_HEADERS, signal: AbortSignal.timeout(2600) })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+      fetch(photonUrl, { headers: GEO_HEADERS, signal: AbortSignal.timeout(2600) })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+    ]);
+
+    if (nomData?.address || nomData?.display_name) {
+      const addr = nomData.address || {};
+      const primary =
+        addr.village ||
+        addr.town ||
+        addr.city ||
+        addr.suburb ||
+        addr.municipality ||
+        addr.county ||
+        addr.state_district;
+      const secondary = addr.state_district !== primary ? (addr.state_district || addr.state) : addr.state;
+      const concise = [primary, secondary].filter(Boolean).join(', ');
+      const label = concise || nomData?.display_name?.split(',').slice(0, 2).join(',').trim() || fallbackLabel;
+      return res.json({ label, lat, lon, source: 'nominatim' });
+    }
+
+    const pProps = photonData?.features?.[0]?.properties;
+    if (pProps) {
+      const concise = [pProps.name || pProps.city || pProps.town, pProps.district || pProps.county || pProps.state]
+        .filter(Boolean)
+        .join(', ');
+      if (concise) {
+        return res.json({ label: concise, lat, lon, source: 'photon' });
+      }
+    }
+
+    res.json({ label: fallbackLabel, lat, lon, source: 'coordinates' });
   } catch (_) {
     res.json({ label: fallbackLabel, lat, lon, source: 'coordinates' });
   }
@@ -1236,34 +1319,34 @@ exports.estimateDistance = async (req, res) => {
   }
 
   try {
-    let origin = null;
+    let presetOrigin = null;
     if (hasFromCoords) {
       const lat = Number(fromLat);
       const lon = Number(fromLon);
       if (Number.isFinite(lat) && Number.isFinite(lon)) {
-        origin = { lat, lon, label: String(from || 'Current Location').trim() };
+        presetOrigin = { lat, lon, label: String(from || 'Current Location').trim() };
       }
     }
-    if (!origin) {
-      origin = await geocodePlace(from);
-    }
-    if (!origin) {
-      return res.status(404).json({ error: `Could not locate "${String(from).trim()}". You can enter distance manually.` });
-    }
 
-    let destination = null;
+    let presetDest = null;
     if (hasToCoords) {
       const lat = Number(toLat);
       const lon = Number(toLon);
       if (Number.isFinite(lat) && Number.isFinite(lon)) {
-        destination = { lat, lon, label: String(to || 'Destination').trim() };
+        presetDest = { lat, lon, label: String(to || 'Destination').trim() };
       }
     }
-    if (!destination) {
-      destination = await geocodePlace(to);
+
+    const [origin, destination] = await Promise.all([
+      presetOrigin ? Promise.resolve(presetOrigin) : geocodePlace(from),
+      presetDest ? Promise.resolve(presetDest) : geocodePlace(to),
+    ]);
+
+    if (!origin) {
+      return res.status(404).json({ error: `Could not locate "${String(from).trim()}". Pick a suggestion or enter distance manually.` });
     }
     if (!destination) {
-      return res.status(404).json({ error: `Could not locate "${String(to).trim()}". You can enter distance manually.` });
+      return res.status(404).json({ error: `Could not locate "${String(to).trim()}". Pick a suggestion or enter distance manually.` });
     }
 
     let oneWayKm = null;
@@ -1274,7 +1357,7 @@ exports.estimateDistance = async (req, res) => {
       const routeUrl = `https://router.project-osrm.org/route/v1/driving/${origin.lon},${origin.lat};${destination.lon},${destination.lat}?overview=false`;
       const routeRes = await fetch(routeUrl, {
         headers: GEO_HEADERS,
-        signal: AbortSignal.timeout(5500),
+        signal: AbortSignal.timeout(OSRM_TIMEOUT_MS),
       });
       if (routeRes.ok) {
         const routeData = await routeRes.json();

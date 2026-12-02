@@ -241,22 +241,45 @@ export default function TripForm({
     }
   };
 
-  const getBrowserCoordinates = () =>
+  const readGeolocation = (options) =>
     new Promise((resolve, reject) => {
-      if (typeof navigator === "undefined" || !navigator.geolocation) {
-        reject(new Error("Geolocation is not supported by this browser."));
-        return;
-      }
       navigator.geolocation.getCurrentPosition(
-        (pos) => resolve({ lat: pos.coords.latitude, lon: pos.coords.longitude }),
-        (err) => {
-          if (err.code === 1) reject(new Error("Location permission denied. You can type the starting location manually."));
-          else if (err.code === 2) reject(new Error("Unable to detect current position."));
-          else reject(new Error("Location request timed out."));
-        },
-        { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 }
+        (pos) => resolve({ lat: pos.coords.latitude, lon: pos.coords.longitude, approximate: false }),
+        (err) => reject(err),
+        options
       );
     });
+
+  const getBrowserCoordinates = async () => {
+    const canGeo = typeof navigator !== "undefined" && Boolean(navigator.geolocation);
+
+    if (canGeo) {
+      try {
+        // Fast OS/Wi-Fi or cached GPS attempt first, avoiding long high-accuracy locks on laptops
+        return await readGeolocation({ enableHighAccuracy: false, timeout: 4500, maximumAge: 300000 });
+      } catch (err) {
+        if (err?.code === 1) {
+          throw new Error("Location permission blocked in browser. Allow access or type From manually.");
+        }
+        try {
+          return await readGeolocation({ enableHighAccuracy: true, timeout: 4500, maximumAge: 180000 });
+        } catch (err2) {
+          if (err2?.code === 1) {
+            throw new Error("Location permission blocked in browser. Allow access or type From manually.");
+          }
+        }
+      }
+    }
+
+    // Fallback when OS/browser location services time out or are disabled (e.g. desktop PCs)
+    const approx = await api.getApproxLocation();
+    return {
+      lat: approx.lat,
+      lon: approx.lon,
+      label: approx.label,
+      approximate: true,
+    };
+  };
 
   const pulseDistanceInput = () => {
     if (distanceInputRef.current && !prefersReducedMotion()) {
@@ -283,11 +306,15 @@ export default function TripForm({
     const roundFlag = roundTripOverride !== null ? roundTripOverride : isRoundTrip;
 
     if (!activeCoords && !fromText) {
-      setDistanceHint("Enter a starting location (From) or tap Use Current Location.");
+      const msg = "Enter a starting location (From) or tap Use Current Location.";
+      setDistanceHint(msg);
+      if (!silent) toast(msg, "warning");
       return;
     }
     if (!activeDestCoords && !toText) {
-      setDistanceHint("Enter a destination (To) to calculate distance.");
+      const msg = "Enter a destination (To) to calculate distance.";
+      setDistanceHint(msg);
+      if (!silent) toast(msg, "warning");
       return;
     }
 
@@ -326,6 +353,7 @@ export default function TripForm({
     } catch (err) {
       const msg = err.message || "Could not locate route. Enter distance manually.";
       setDistanceHint(msg);
+      if (!silent) toast(msg, "warning");
     } finally {
       setCalculatingDistance(false);
     }
@@ -336,10 +364,14 @@ export default function TripForm({
     setLocatingOrigin(true);
     try {
       const coords = await getBrowserCoordinates();
-      const geo = await api.reverseGeocode(coords.lat, coords.lon);
-      const resolvedLabel = geo?.label || `Current Location (${coords.lat.toFixed(4)}, ${coords.lon.toFixed(4)})`;
+      let resolvedLabel = coords.label;
+      if (!resolvedLabel) {
+        const geo = await api.reverseGeocode(coords.lat, coords.lon);
+        resolvedLabel = geo?.label || `Current Location (${coords.lat.toFixed(4)}, ${coords.lon.toFixed(4)})`;
+      }
 
-      setOriginCoords(coords);
+      const nextOriginCoords = { lat: coords.lat, lon: coords.lon };
+      setOriginCoords(nextOriginCoords);
       setForm((prev) => ({
         ...prev,
         fromLocation: resolvedLabel,
@@ -348,18 +380,23 @@ export default function TripForm({
 
       if (alsoCalculateDistance && form.toLocation.trim()) {
         await handleCalculateDistance({
-          coordsOverride: coords,
+          coordsOverride: nextOriginCoords,
           fromLabelOverride: resolvedLabel,
           silent: false,
         });
       } else if (form.pricingType === "per_km" && form.toLocation.trim()) {
         await handleCalculateDistance({
-          coordsOverride: coords,
+          coordsOverride: nextOriginCoords,
           fromLabelOverride: resolvedLabel,
           silent: true,
         });
       } else {
-        toast(`Current location set: ${resolvedLabel}`, "success");
+        toast(
+          coords.approximate
+            ? `Approx area set: ${resolvedLabel} (edit if needed)`
+            : `Current location set: ${resolvedLabel}`,
+          "success"
+        );
       }
     } catch (err) {
       toast(err.message || "Unable to fetch current location", "warning");

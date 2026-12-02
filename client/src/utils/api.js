@@ -41,6 +41,7 @@ const GET_CACHE_TTL_MS = 10_000;
 const GET_CACHE_MAX_ENTRIES = 120;
 const UNCACHED_GET_PREFIXES = [
   '/api/auth/me',
+  '/api/vehicles/approx-location',
   '/api/vehicles/reverse-geocode',
   '/api/vehicles/distance',
 ];
@@ -216,6 +217,7 @@ export const api = {
   generateTripBill: (id) => post(`/api/vehicles/trips/${id}/generate-bill`, {}),
   recordTripPayment: (id, body) => post(`/api/vehicles/trips/${id}/payments`, body),
   deleteTrip: (id) => del(`/api/vehicles/trips/${id}`),
+  getApproxLocation: () => get('/api/vehicles/approx-location'),
   reverseGeocode: (lat, lon) => get('/api/vehicles/reverse-geocode', { lat, lon }),
   searchPlaces: (q) => get('/api/vehicles/places', { q }),
   estimateTripDistance: (params) => get('/api/vehicles/distance', params),
