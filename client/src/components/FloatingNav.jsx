@@ -5,7 +5,7 @@ import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
-import { X, LogOut, LayoutDashboard, Users, Calendar, ClipboardList, Wallet, BarChart2, Receipt, UserCircle, CalendarDays } from "lucide-react";
+import { X, LogOut, LayoutDashboard, Users, Calendar, ClipboardList, Wallet, BarChart2, Receipt, UserCircle, CalendarDays, Car } from "lucide-react";
 import Magnetic from "./Magnetic";
 import { useAuth } from "@/contexts/AuthContext";
 import { useInteraction } from "@/contexts/InteractionContext";
@@ -14,6 +14,7 @@ import { useSwipe } from "@/hooks/useInteractionGestures";
 const NAV_LINKS = [
   { name: "Dashboard", href: "/" },
   { name: "Customers", href: "/customers" },
+  { name: "Vehicles", href: "/vehicles" },
   { name: "Calendar", href: "/calendar" },
   { name: "Staff", href: "/users" },
   { name: "Seasons", href: "/seasons" },
@@ -27,6 +28,7 @@ const getIconForLink = (name) => {
   switch (name) {
     case "Dashboard": return LayoutDashboard;
     case "Customers": return Users;
+    case "Vehicles": return Car;
     case "Calendar": return CalendarDays;
     case "Staff": return UserCircle;
     case "Seasons": return Calendar;
@@ -164,7 +166,7 @@ const DesktopNav = () => {
                         setIsHovered(false);
                         router.push(link.href);
                       }}
-                      className="relative px-2.5 py-2 lg:px-5 lg:py-2.5 rounded-full transition-colors flex items-center justify-center group w-full"
+                      className="relative px-2 py-2 lg:px-4 lg:py-2.5 rounded-full transition-colors flex items-center justify-center group w-full"
                     >
                       <div
                         className={`relative z-10 font-sans font-medium text-[11px] lg:text-[14px] tracking-normal transition-colors flex overflow-hidden ${
@@ -403,7 +405,7 @@ const MobileNav = () => {
                            {link.name}
                          </span>
                          <span className={`text-xs opacity-50 font-mono tracking-widest ${isActive ? 'text-white' : 'text-white/30'}`}>
-                           0{i + 1}
+                           {String(i + 1).padStart(2, "0")}
                          </span>
                       </button>
                     </motion.div>

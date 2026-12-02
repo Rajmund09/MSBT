@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { ChevronDown, Shield, Users, CalendarDays, FileText, IndianRupee, PieChart, Receipt, Check } from "lucide-react";
+import { ChevronDown, Shield, Users, CalendarDays, FileText, IndianRupee, PieChart, Receipt, Check, Car } from "lucide-react";
 
 const MODULES = [
   {
@@ -58,6 +58,14 @@ const MODULES = [
     color: "text-indigo-400",
     bg: "bg-indigo-400/10",
     actions: ["view", "create", "edit", "delete"],
+  },
+  {
+    id: "vehicles",
+    label: "Vehicle & Trip Management",
+    icon: <Car size={16} />,
+    color: "text-amber-400",
+    bg: "bg-amber-400/10",
+    actions: ["view", "create", "edit", "delete", "manage_fleet"],
   },
   {
     id: "users",
