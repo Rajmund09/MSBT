@@ -2,10 +2,11 @@
 
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import Link from "next/link";
 import { 
   CalendarDays, ChevronLeft, ChevronRight, Plus, Search, 
   Trash2, Check, CheckSquare, Square, User, Users, Wallet, 
-  Briefcase, Clock, AlertCircle, FileText, Bell, CheckCircle2 
+  Briefcase, Clock, AlertCircle, FileText, Bell, CheckCircle2, CarFront, ArrowRight 
 } from "lucide-react";
 import { api } from "@/utils/api";
 import { useToast } from "@/components/ui/Toast";
@@ -51,7 +52,7 @@ export default function CalendarPage() {
   const [searchQuery, setSearchQuery] = useState("");
 
   // Events & State
-  const [events, setEvents] = useState({ tasks: [], payments: [], entries: [] });
+  const [events, setEvents] = useState({ tasks: [], payments: [], entries: [], trips: [] });
   const [loadingEvents, setLoadingEvents] = useState(true);
   const [staffUsers, setStaffUsers] = useState([]);
   const [customers, setCustomers] = useState([]);
@@ -220,24 +221,28 @@ export default function CalendarPage() {
   const eventsByDate = useMemo(() => {
     const map = {};
     const add = (date, type) => {
-      if (!map[date]) map[date] = { tasks: 0, payments: 0, entries: 0 };
-      map[date][type]++;
+      if (!date) return;
+      const key = String(date).slice(0, 10);
+      if (!map[key]) map[key] = { tasks: 0, payments: 0, entries: 0, trips: 0 };
+      map[key][type]++;
     };
     
-    events.tasks.forEach(t => add(t.due_date, "tasks"));
-    events.payments.forEach(p => add(p.payment_date, "payments"));
-    events.entries.forEach(e => add(e.entry_date, "entries"));
+    (events.tasks || []).forEach(t => add(t.due_date, "tasks"));
+    (events.payments || []).forEach(p => add(p.payment_date, "payments"));
+    (events.entries || []).forEach(e => add(e.entry_date, "entries"));
+    (events.trips || []).forEach(tr => add(tr.trip_date, "trips"));
     
     return map;
   }, [events]);
 
   // Selected date events list (unfiltered)
   const selectedDateEvents = useMemo(() => {
-    const tasks = events.tasks.filter(t => t.due_date === selectedDateStr);
-    const payments = events.payments.filter(p => p.payment_date === selectedDateStr);
-    const entries = events.entries.filter(e => e.entry_date === selectedDateStr);
+    const tasks = (events.tasks || []).filter(t => t.due_date === selectedDateStr);
+    const payments = (events.payments || []).filter(p => p.payment_date === selectedDateStr);
+    const entries = (events.entries || []).filter(e => e.entry_date === selectedDateStr);
+    const trips = (events.trips || []).filter(tr => String(tr.trip_date).slice(0, 10) === selectedDateStr);
     
-    return { tasks, payments, entries };
+    return { tasks, payments, entries, trips };
   }, [events, selectedDateStr]);
 
   // Search Results across the whole month
@@ -245,26 +250,35 @@ export default function CalendarPage() {
     if (!searchQuery.trim()) return null;
     const q = searchQuery.toLowerCase();
     
-    const matchedTasks = events.tasks.filter(t => 
+    const matchedTasks = (events.tasks || []).filter(t => 
       t.title.toLowerCase().includes(q) || 
       (t.description && t.description.toLowerCase().includes(q)) ||
       (t.assignee_name && t.assignee_name.toLowerCase().includes(q)) ||
       (t.customer_name && t.customer_name.toLowerCase().includes(q))
     );
 
-    const matchedPayments = events.payments.filter(p => 
-      p.customer_name.toLowerCase().includes(q) || 
-      p.payment_mode.toLowerCase().includes(q) ||
+    const matchedPayments = (events.payments || []).filter(p => 
+      (p.customer_name || "").toLowerCase().includes(q) || 
+      (p.payment_mode || "").toLowerCase().includes(q) ||
       String(p.amount).includes(q)
     );
 
-    const matchedEntries = events.entries.filter(e => 
-      e.customer_name.toLowerCase().includes(q) || 
-      e.entry_type.toLowerCase().includes(q) ||
+    const matchedEntries = (events.entries || []).filter(e => 
+      (e.customer_name || "").toLowerCase().includes(q) || 
+      (e.entry_type || "").toLowerCase().includes(q) ||
       String(e.total_amount).includes(q)
     );
 
-    return { tasks: matchedTasks, payments: matchedPayments, entries: matchedEntries };
+    const matchedTrips = (events.trips || []).filter(tr =>
+      (tr.customer_name || "").toLowerCase().includes(q) ||
+      (tr.vehicle_name || "").toLowerCase().includes(q) ||
+      (tr.driver_name || "").toLowerCase().includes(q) ||
+      (tr.from_location || "").toLowerCase().includes(q) ||
+      (tr.to_location || "").toLowerCase().includes(q) ||
+      (tr.bill_number || "").toLowerCase().includes(q)
+    );
+
+    return { tasks: matchedTasks, payments: matchedPayments, entries: matchedEntries, trips: matchedTrips };
   }, [events, searchQuery]);
 
   // Display label for selected date
@@ -462,8 +476,8 @@ export default function CalendarPage() {
             <div className="grid grid-cols-7 text-center gap-y-2.5 gap-x-1.5">
               {calendarDaysArray.map(({ dayNum, dateStr, isCurrentMonth }) => {
                 const isSelected = selectedDateStr === dateStr;
-                const dateEvents = eventsByDate[dateStr] || { tasks: 0, payments: 0, entries: 0 };
-                const hasEvents = dateEvents.tasks > 0 || dateEvents.payments > 0 || dateEvents.entries > 0;
+                const dateEvents = eventsByDate[dateStr] || { tasks: 0, payments: 0, entries: 0, trips: 0 };
+                const hasEvents = dateEvents.tasks > 0 || dateEvents.payments > 0 || dateEvents.entries > 0 || dateEvents.trips > 0;
                 
                 // Highlight today
                 const todayStr = formatDateString(new Date());
@@ -497,6 +511,9 @@ export default function CalendarPage() {
                         )}
                         {dateEvents.entries > 0 && (
                           <span className={`w-1 h-1 rounded-full ${isSelected ? 'bg-white' : 'bg-blue-400'}`} />
+                        )}
+                        {dateEvents.trips > 0 && (
+                          <span className={`w-1 h-1 rounded-full ${isSelected ? 'bg-white' : 'bg-amber-400'}`} />
                         )}
                       </div>
                     )}
@@ -673,7 +690,8 @@ export default function CalendarPage() {
 // ─── Subcomponents for Timeline Rendering ───────────────────────────────────
 
 function DayTimeline({ events, onToggleTask, onEditTask, onDeleteTask }) {
-  const hasEvents = events.tasks.length > 0 || events.payments.length > 0 || events.entries.length > 0;
+  const trips = events.trips || [];
+  const hasEvents = events.tasks.length > 0 || events.payments.length > 0 || events.entries.length > 0 || trips.length > 0;
 
   if (!hasEvents) {
     return (
@@ -686,14 +704,13 @@ function DayTimeline({ events, onToggleTask, onEditTask, onDeleteTask }) {
         <CalendarDays size={40} className="text-[var(--fg-muted)] opacity-30 animate-pulse" />
         <h3 className="font-display text-lg text-[var(--fg)] opacity-70">Clear Schedule</h3>
         <p className="text-xs font-mono text-[var(--fg-muted)] max-w-xs leading-relaxed">
-          No work logs, payments, or task reminders are scheduled for this date.
+          No work logs, payments, vehicle trips, or task reminders are scheduled for this date.
         </p>
       </motion.div>
     );
   }
 
   // Combine and sort events
-  // Tasks first, then Payments, then Entries
   return (
     <motion.div
       initial={{ opacity: 0 }}
@@ -713,7 +730,19 @@ function DayTimeline({ events, onToggleTask, onEditTask, onDeleteTask }) {
         </div>
       )}
 
-      {/* 2. Collections (Payments) Section */}
+      {/* 2. Vehicle Trips Section */}
+      {trips.length > 0 && (
+        <div className="flex flex-col gap-3 mt-4">
+          <h4 className="font-mono text-[10px] uppercase tracking-widest text-amber-500 font-semibold mb-1 flex items-center gap-1.5">
+            <CarFront size={12} /> Vehicle Dispatches ({trips.length})
+          </h4>
+          {trips.map(tr => (
+            <TripScheduleCard key={tr.id} trip={tr} />
+          ))}
+        </div>
+      )}
+
+      {/* 3. Collections (Payments) Section */}
       {events.payments.length > 0 && (
         <div className="flex flex-col gap-3 mt-4">
           <h4 className="font-mono text-[10px] uppercase tracking-widest text-green-400 font-semibold mb-1 flex items-center gap-1.5">
@@ -725,7 +754,7 @@ function DayTimeline({ events, onToggleTask, onEditTask, onDeleteTask }) {
         </div>
       )}
 
-      {/* 3. Work Logs (Entries) Section */}
+      {/* 4. Work Logs (Entries) Section */}
       {events.entries.length > 0 && (
         <div className="flex flex-col gap-3 mt-4">
           <h4 className="font-mono text-[10px] uppercase tracking-widest text-blue-400 font-semibold mb-1 flex items-center gap-1.5">
@@ -742,7 +771,8 @@ function DayTimeline({ events, onToggleTask, onEditTask, onDeleteTask }) {
 
 function SearchResultsTimeline({ results, onToggleTask, onEditTask, onDeleteTask }) {
   if (!results) return null;
-  const hasResults = results.tasks.length > 0 || results.payments.length > 0 || results.entries.length > 0;
+  const trips = results.trips || [];
+  const hasResults = results.tasks.length > 0 || results.payments.length > 0 || results.entries.length > 0 || trips.length > 0;
 
   if (!hasResults) {
     return (
@@ -771,6 +801,15 @@ function SearchResultsTimeline({ results, onToggleTask, onEditTask, onDeleteTask
         </div>
       )}
 
+      {trips.length > 0 && (
+        <div className="flex flex-col gap-3 mt-2">
+          <h4 className="font-mono text-[10px] uppercase tracking-widest text-amber-500 font-semibold">Matched Vehicle Trips</h4>
+          {trips.map(tr => (
+            <TripScheduleCard key={tr.id} trip={tr} showDate />
+          ))}
+        </div>
+      )}
+
       {results.payments.length > 0 && (
         <div className="flex flex-col gap-3 mt-2">
           <h4 className="font-mono text-[10px] uppercase tracking-widest text-green-400 font-semibold">Matched Collections</h4>
@@ -789,6 +828,37 @@ function SearchResultsTimeline({ results, onToggleTask, onEditTask, onDeleteTask
         </div>
       )}
     </motion.div>
+  );
+}
+
+function TripScheduleCard({ trip, showDate }) {
+  const fmt = (n) => `₹${(Number(n) || 0).toLocaleString("en-IN")}`;
+  return (
+    <Link
+      href={`/vehicles?date=${String(trip.trip_date).slice(0, 10)}&tab=history`}
+      className="p-4 sm:p-5 rounded-2xl border border-amber-500/15 bg-white dark:bg-[#191610] flex items-center justify-between gap-4 shadow-sm hover:border-amber-500/35 transition-colors"
+    >
+      <div className="min-w-0">
+        <h5 className="text-sm sm:text-base font-display text-[var(--fg)] truncate">
+          {trip.vehicle_name} · {trip.customer_name}
+        </h5>
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 mt-1.5 text-[10px] font-mono text-[var(--fg-muted)]">
+          <span className="truncate">{trip.from_location}</span>
+          <ArrowRight size={10} className="shrink-0" />
+          <span className="truncate">{trip.to_location}</span>
+          <span>· Driver: {trip.driver_name}</span>
+          {showDate && (
+            <span className="px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-500">
+              {String(trip.trip_date).slice(0, 10)}
+            </span>
+          )}
+        </div>
+      </div>
+      <div className="text-right shrink-0">
+        <span className="font-mono text-xs font-semibold text-amber-500">{fmt(trip.final_amount)}</span>
+        <span className="block font-mono text-[9px] uppercase text-[var(--fg-muted)] mt-0.5">{trip.payment_status}</span>
+      </div>
+    </Link>
   );
 }
 

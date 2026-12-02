@@ -3,7 +3,8 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { motion } from "framer-motion";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, Phone, MapPin, FileText, Wallet, Calendar, Download, Plus, Edit2, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { ArrowLeft, ArrowRight, ArrowUpRight, Phone, MapPin, FileText, Wallet, Calendar, Download, Plus, Edit2, Trash2, CarFront } from "lucide-react";
 import { api } from "@/utils/api";
 import { useToast } from "@/components/ui/Toast";
 import Modal from "@/components/ui/Modal";
@@ -243,6 +244,9 @@ export default function CustomerLedger() {
   const [customer, setCustomer] = useState(null);
   const [entries, setEntries] = useState([]);
   const [payments, setPayments] = useState([]);
+  const [vehicleTrips, setVehicleTrips] = useState([]);
+  const [vehicleSummary, setVehicleSummary] = useState({ totalTrips: 0, totalRevenue: 0, totalPaid: 0, outstanding: 0 });
+  const [activityTab, setActivityTab] = useState("all");
   const [seasons, setSeasons] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -264,6 +268,8 @@ export default function CustomerLedger() {
         api.getSeasons()
       ]);
       setCustomer(cRes.customer);
+      setVehicleTrips(Array.isArray(cRes.vehicleTrips) ? cRes.vehicleTrips : []);
+      setVehicleSummary(cRes.vehicleSummary || { totalTrips: 0, totalRevenue: 0, totalPaid: 0, outstanding: 0 });
       setEntries(eRes);
       setPayments(pRes);
       setSeasons(sRes.filter(x => x.status !== "Archived"));
@@ -480,6 +486,14 @@ export default function CustomerLedger() {
               <Plus size={14} /> <span className="hidden sm:inline">Record</span> Payment
             </button>
           )}
+          {checkPerm('vehicles', 'create') && (
+            <Link
+              href={`/vehicles?customerId=${id}&customerName=${encodeURIComponent(customer.name)}&action=new`}
+              className="h-10 px-3 sm:px-4 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/20 text-amber-500 font-mono text-xs uppercase tracking-widest transition-all inline-flex items-center gap-1.5 sm:gap-2"
+            >
+              <CarFront size={14} /> <span className="hidden sm:inline">Dispatch</span> Vehicle
+            </Link>
+          )}
           <button onClick={() => handleExport("csv")} className="h-10 px-3 sm:px-4 rounded-xl border border-[var(--border)] font-mono text-xs uppercase tracking-widest text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--fg)]/5 transition-all inline-flex items-center gap-1.5 sm:gap-2">
             <Download size={14} /> <span className="hidden sm:inline">CSV</span>
           </button>
@@ -505,68 +519,169 @@ export default function CustomerLedger() {
         </div>
       </div>
 
-      {/* Transaction History */}
-      <div>
-        <h2 className="font-mono text-sm uppercase tracking-widest text-[var(--fg-muted)] mb-4">Transaction History</h2>
-        
-        {transactions.length === 0 ? (
-          <EmptyState icon={<Calendar size={40} />} title="No transactions" description="No entries or payments recorded for this customer yet." />
-        ) : (
-          <div className="flex flex-col gap-2">
-            {transactions.map((t, i) => (
-              <motion.div
-                key={`${t.type}-${t.id}`}
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: i * 0.05 }}
-                className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-2xl bg-[var(--fg)]/[0.02] border border-[var(--border)]"
+      {/* Transaction & Vehicle History */}
+      <div className="flex flex-col gap-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            {[
+              { id: "all", label: `All Activity (${transactions.length + vehicleTrips.length})` },
+              { id: "ledger", label: `Entries & Payments (${transactions.length})` },
+              { id: "vehicles", label: `Vehicle Trips (${vehicleTrips.length})` },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActivityTab(tab.id)}
+                className={`px-3.5 py-2 rounded-xl border font-mono text-[10px] sm:text-xs uppercase tracking-widest transition-all ${
+                  activityTab === tab.id
+                    ? "bg-[var(--fg)] text-[var(--bg)] border-[var(--fg)]"
+                    : "border-[var(--border)] bg-[var(--fg)]/[0.02] text-[var(--fg-muted)] hover:text-[var(--fg)]"
+                }`}
+                style={{ minHeight: "38px" }}
               >
-                <div className="flex items-center gap-4">
-                  <div className={`w-10 h-10 rounded-full flex items-center justify-center ${t.type === "entry" ? "bg-purple-500/10 text-purple-400" : "bg-green-500/10 text-green-400"}`}>
-                    {t.type === "entry" ? <FileText size={16} /> : <Wallet size={16} />}
-                  </div>
-                  <div>
-                    <p className="font-mono text-xs sm:text-sm text-[var(--fg)] break-words leading-snug">{t.desc}</p>
-                    <p className="font-mono text-[10px] text-[var(--fg-muted)] mt-1">{fmtDate(t.date)}</p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-4 text-right ml-14 sm:ml-0 self-end sm:self-auto shrink-0">
-                  <div className="text-right">
-                    <p className={`font-mono text-sm sm:text-base ${t.type === "entry" ? "" : "text-green-400"}`}>
-                      {t.type === "entry" ? "+" : "-"}{fmt(t.amount)}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1.5 border-l border-[var(--border)] pl-3">
-                    {((t.type === "entry" && checkPerm('entries', 'edit')) || (t.type === "payment" && checkPerm('payments', 'edit'))) && (
-                      <button
-                        onClick={() => {
-                          if (t.type === "entry") {
-                            setEditEntryTarget(t);
-                          } else {
-                            setEditPaymentTarget(t);
-                          }
-                        }}
-                        className="w-8 h-8 rounded-lg flex items-center justify-center bg-[var(--fg)]/5 hover:bg-[var(--fg)]/10 active:bg-[var(--fg)]/15 text-[var(--fg)]/50 hover:text-[var(--fg)] transition-all"
-                        aria-label="Edit transaction"
-                      >
-                        <Edit2 size={13} />
-                      </button>
-                    )}
-                    {((t.type === "entry" && checkPerm('entries', 'delete')) || (t.type === "payment" && checkPerm('payments', 'delete'))) && (
-                      <button
-                        onClick={() => {
-                          setDeleteTarget(t);
-                        }}
-                        className="w-8 h-8 rounded-lg flex items-center justify-center bg-red-500/5 hover:bg-red-500/15 active:bg-red-500/20 text-red-400/50 hover:text-red-400 transition-all"
-                        aria-label="Delete transaction"
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </motion.div>
+                {tab.label}
+              </button>
             ))}
+          </div>
+
+          {vehicleSummary.totalTrips > 0 && (
+            <Link
+              href={`/vehicles?customerId=${id}&tab=history`}
+              className="inline-flex items-center gap-1.5 font-mono text-[10px] sm:text-xs uppercase tracking-widest text-amber-500 hover:underline"
+            >
+              <CarFront size={13} />
+              Vehicle Subtotal: {fmt(vehicleSummary.totalRevenue)}
+              {vehicleSummary.outstanding > 0 ? ` · Due ${fmt(vehicleSummary.outstanding)}` : " · Settled"}
+              <ArrowUpRight size={12} />
+            </Link>
+          )}
+        </div>
+
+        {(activityTab === "all" || activityTab === "vehicles") && vehicleTrips.length > 0 && (
+          <div>
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="font-mono text-xs sm:text-sm uppercase tracking-widest text-[var(--fg-muted)] flex items-center gap-2">
+                <CarFront size={14} className="text-amber-500" />
+                Linked Vehicle Trips ({vehicleTrips.length})
+              </h2>
+              <Link
+                href={`/vehicles?customerId=${id}&tab=history`}
+                className="font-mono text-[10px] uppercase tracking-widest text-[var(--fg-muted)] hover:text-[var(--fg)] inline-flex items-center gap-1"
+              >
+                Manage in Vehicles <ArrowUpRight size={11} />
+              </Link>
+            </div>
+            <div className="flex flex-col gap-2">
+              {vehicleTrips.map((vt) => (
+                <Link
+                  key={vt.id}
+                  href={`/vehicles?customerId=${id}&tab=history`}
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-[var(--fg)]/[0.02] border border-[var(--border)] hover:border-[var(--fg)]/25 transition-colors"
+                >
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <div className="w-10 h-10 rounded-full bg-amber-500/10 text-amber-500 flex items-center justify-center shrink-0">
+                      <CarFront size={16} />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="font-mono text-xs sm:text-sm text-[var(--fg)] flex items-center gap-1.5 flex-wrap">
+                        <span className="font-medium">{vt.vehicle_name}</span>
+                        <span className="opacity-40">·</span>
+                        <span className="truncate">{vt.from_location}</span>
+                        <ArrowRight size={11} className="shrink-0 opacity-50" />
+                        <span className="truncate">{vt.to_location}</span>
+                      </p>
+                      <p className="font-mono text-[10px] text-[var(--fg-muted)] mt-1">
+                        {vt.bill_number} · {fmtDate(vt.trip_date)} · Driver: {vt.driver_name}
+                        {vt.season_name ? ` · ${vt.season_name}` : ""}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3 ml-13 sm:ml-0 self-end sm:self-auto shrink-0 font-mono">
+                    <div className="text-right">
+                      <p className="text-sm sm:text-base text-[var(--fg)]">{fmt(vt.final_amount)}</p>
+                      <p className={`text-[10px] ${vt.payment_status === "Paid" ? "text-emerald-500" : vt.payment_status === "Partial" ? "text-amber-500" : "text-red-400"}`}>
+                        {vt.payment_status}{Number(vt.remaining_balance) > 0 ? ` · Due ${fmt(vt.remaining_balance)}` : ""}
+                      </p>
+                    </div>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {activityTab === "vehicles" && vehicleTrips.length === 0 && (
+          <EmptyState
+            icon={<CarFront size={40} />}
+            title="No vehicle trips"
+            description="No vehicle trips are linked to this customer yet."
+          />
+        )}
+
+        {(activityTab === "all" || activityTab === "ledger") && (
+          <div>
+            <h2 className="font-mono text-sm uppercase tracking-widest text-[var(--fg-muted)] mb-4">Transaction History</h2>
+            
+            {transactions.length === 0 ? (
+              <EmptyState icon={<Calendar size={40} />} title="No transactions" description="No entries or payments recorded for this customer yet." />
+            ) : (
+              <div className="flex flex-col gap-2">
+                {transactions.map((t, i) => (
+                  <motion.div
+                    key={`${t.type}-${t.id}`}
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: i * 0.05 }}
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-2xl bg-[var(--fg)]/[0.02] border border-[var(--border)]"
+                  >
+                    <div className="flex items-center gap-4">
+                      <div className={`w-10 h-10 rounded-full flex items-center justify-center ${t.type === "entry" ? "bg-purple-500/10 text-purple-400" : "bg-green-500/10 text-green-400"}`}>
+                        {t.type === "entry" ? <FileText size={16} /> : <Wallet size={16} />}
+                      </div>
+                      <div>
+                        <p className="font-mono text-xs sm:text-sm text-[var(--fg)] break-words leading-snug">{t.desc}</p>
+                        <p className="font-mono text-[10px] text-[var(--fg-muted)] mt-1">{fmtDate(t.date)}</p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-4 text-right ml-14 sm:ml-0 self-end sm:self-auto shrink-0">
+                      <div className="text-right">
+                        <p className={`font-mono text-sm sm:text-base ${t.type === "entry" ? "" : "text-green-400"}`}>
+                          {t.type === "entry" ? "+" : "-"}{fmt(t.amount)}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 border-l border-[var(--border)] pl-3">
+                        {((t.type === "entry" && checkPerm('entries', 'edit')) || (t.type === "payment" && checkPerm('payments', 'edit'))) && (
+                          <button
+                            onClick={() => {
+                              if (t.type === "entry") {
+                                setEditEntryTarget(t);
+                              } else {
+                                setEditPaymentTarget(t);
+                              }
+                            }}
+                            className="w-8 h-8 rounded-lg flex items-center justify-center bg-[var(--fg)]/5 hover:bg-[var(--fg)]/10 active:bg-[var(--fg)]/15 text-[var(--fg)]/50 hover:text-[var(--fg)] transition-all"
+                            aria-label="Edit transaction"
+                          >
+                            <Edit2 size={13} />
+                          </button>
+                        )}
+                        {((t.type === "entry" && checkPerm('entries', 'delete')) || (t.type === "payment" && checkPerm('payments', 'delete'))) && (
+                          <button
+                            onClick={() => {
+                              setDeleteTarget(t);
+                            }}
+                            className="w-8 h-8 rounded-lg flex items-center justify-center bg-red-500/5 hover:bg-red-500/15 active:bg-red-500/20 text-red-400/50 hover:text-red-400 transition-all"
+                            aria-label="Delete transaction"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </motion.div>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>

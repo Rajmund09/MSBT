@@ -3,7 +3,8 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
-import { Users, Plus, Edit2, Trash2, ShieldAlert, Crown, User, Search, Filter, ArrowUpDown, Download, Activity, Check } from "lucide-react";
+import Link from "next/link";
+import { Users, Plus, Edit2, Trash2, ShieldAlert, Crown, User, Search, Filter, ArrowUpDown, ArrowUpRight, Download, Activity, Check, CarFront } from "lucide-react";
 import { api } from "@/utils/api";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/components/ui/Toast";
@@ -185,10 +186,36 @@ function StaffSlideOver({ isOpen, onClose, initial = null, onSubmit, loading, cu
   return mounted ? createPortal(content, document.body) : null;
 }
 
-function StaffRow({ u, currentUser, onEdit, onDelete, index, checkPerm }) {
+function matchStaffDriver(userObj, driverStats = { drivers: [], assignedVehicles: [] }) {
+  const full = String(userObj.full_name || "").trim().toLowerCase();
+  const uname = String(userObj.username || "").trim().toLowerCase();
+  const isSamePerson = (name) => {
+    const n = String(name || "").trim().toLowerCase();
+    if (!n) return false;
+    if (n === full || n === uname) return true;
+    // Match common Damru / Damaru spelling cleanly
+    const damSet = new Set(["damru", "damaru"]);
+    return damSet.has(n) && (damSet.has(full) || damSet.has(uname));
+  };
+
+  const matchedDrivers = (driverStats.drivers || []).filter(
+    (d) => (d.driverUserId && String(d.driverUserId) === String(userObj.id)) || isSamePerson(d.driverName)
+  );
+  const tripCount = matchedDrivers.reduce((s, d) => s + (d.tripCount || 0), 0);
+  const totalRevenue = matchedDrivers.reduce((s, d) => s + (d.totalRevenue || 0), 0);
+
+  const vehicles = (driverStats.assignedVehicles || []).filter(
+    (v) => (v.default_driver_user_id && String(v.default_driver_user_id) === String(userObj.id)) || isSamePerson(v.default_driver)
+  );
+
+  return { tripCount, totalRevenue, vehicles };
+}
+
+function StaffRow({ u, currentUser, driverInfo, onEdit, onDelete, index, checkPerm }) {
   const config = ROLE_CONFIG[u.role] || ROLE_CONFIG.Employee;
   const isSelf = u.id === currentUser?.id;
   const createdDate = new Date(u.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  const hasVehicleRole = driverInfo && (driverInfo.tripCount > 0 || driverInfo.vehicles.length > 0);
 
   return (
     <motion.div
@@ -200,15 +227,32 @@ function StaffRow({ u, currentUser, onEdit, onDelete, index, checkPerm }) {
     >
       {/* Identity Col */}
       <div className="flex items-center gap-4 w-full sm:w-1/3">
-        <div className="w-12 h-12 rounded-full bg-[var(--fg)]/5 border border-[var(--border)] flex items-center justify-center font-display text-xl text-[var(--fg)]">
+        <div className="w-12 h-12 rounded-full bg-[var(--fg)]/5 border border-[var(--border)] flex items-center justify-center font-display text-xl text-[var(--fg)] shrink-0">
           {u.full_name?.[0] || u.username[0]}
         </div>
-        <div>
-          <div className="flex items-center gap-2">
-            <p className="font-display text-lg group-hover:italic transition-all">{u.full_name || u.username}</p>
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <p className="font-display text-lg group-hover:italic transition-all truncate">{u.full_name || u.username}</p>
             {isSelf && <span className="font-mono text-[9px] px-1.5 py-0.5 rounded bg-[var(--fg)]/10 text-[var(--fg)] uppercase">You</span>}
           </div>
-          <p className="font-mono text-xs text-[var(--fg-muted)]">@{u.username} · {u.phone || "No phone"}</p>
+          <p className="font-mono text-xs text-[var(--fg-muted)] truncate">@{u.username} · {u.phone || "No phone"}</p>
+          {hasVehicleRole && (
+            <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+              <Link
+                href={`/vehicles?driver=${encodeURIComponent(u.full_name || u.username)}&tab=history`}
+                onClick={(e) => e.stopPropagation()}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/20 text-amber-500 font-mono text-[10px] hover:bg-amber-500/15 transition-colors"
+                style={{ minHeight: "22px", minWidth: "auto" }}
+              >
+                <CarFront size={10} />
+                <span>{driverInfo.tripCount} Trips</span>
+                {driverInfo.vehicles.length > 0 && (
+                  <span className="opacity-75 hidden md:inline">({driverInfo.vehicles.map((v) => v.name).join(", ")})</span>
+                )}
+                <ArrowUpRight size={10} />
+              </Link>
+            </div>
+          )}
         </div>
       </div>
 
@@ -264,6 +308,7 @@ export default function StaffManagementPage() {
   const { user } = useAuth();
   const toast = useToast();
   const [users, setUsers] = useState([]);
+  const [driverStats, setDriverStats] = useState({ drivers: [], assignedVehicles: [] });
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -280,8 +325,12 @@ export default function StaffManagementPage() {
 
   const fetch = useCallback(async () => {
     try {
-      const data = await api.getUsers();
+      const [data, drvRes] = await Promise.all([
+        api.getUsers(),
+        api.getVehicleDriverStats().catch(() => ({ drivers: [], assignedVehicles: [] })),
+      ]);
       setUsers(data);
+      setDriverStats(drvRes || { drivers: [], assignedVehicles: [] });
     } catch (err) {
       toast(err.message, "error");
     } finally {
@@ -454,9 +503,58 @@ export default function StaffManagementPage() {
       ) : (
         <div className="flex flex-col gap-3">
           {filtered.map((u, i) => (
-            <StaffRow key={u.id} u={{...u, onHardDelete: setHardDeleteTarget}} currentUser={user} index={i} onEdit={openEdit} onDelete={setDeleteTarget} checkPerm={checkPerm} />
+            <StaffRow
+              key={u.id}
+              u={{ ...u, onHardDelete: setHardDeleteTarget }}
+              currentUser={user}
+              driverInfo={matchStaffDriver(u, driverStats)}
+              index={i}
+              onEdit={openEdit}
+              onDelete={setDeleteTarget}
+              checkPerm={checkPerm}
+            />
           ))}
         </div>
+      )}
+
+      {/* Active Vehicle Drivers Strip (including drivers like Damru not yet registered as login accounts) */}
+      {(driverStats.drivers || []).length > 0 && (
+        <section className="mt-8 pt-6 border-t border-[var(--border)]">
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="font-mono text-[10px] uppercase tracking-widest text-[var(--fg-muted)] flex items-center gap-2">
+              <CarFront size={13} className="text-amber-500" />
+              Fleet Drivers Ledger
+            </h2>
+            <Link
+              href="/vehicles?tab=history"
+              className="font-mono text-[10px] uppercase tracking-widest text-[var(--fg-muted)] hover:text-[var(--fg)] inline-flex items-center gap-1"
+            >
+              Open Vehicles <ArrowUpRight size={11} />
+            </Link>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {(driverStats.drivers || []).map((drv) => (
+              <Link
+                key={`${drv.driverUserId || "ext"}-${drv.driverName}`}
+                href={`/vehicles?driver=${encodeURIComponent(drv.driverName)}&tab=history`}
+                className="flex items-center justify-between gap-3 p-4 rounded-2xl bg-white dark:bg-[#111] border border-[var(--border)] hover:border-[var(--fg)]/25 transition-all"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="font-display text-base text-[var(--fg)] truncate">{drv.driverName}</span>
+                    {drv.driverUserId && (
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-500 font-mono text-[9px] uppercase">Staff</span>
+                    )}
+                  </div>
+                  <p className="font-mono text-[10px] text-[var(--fg-muted)] mt-0.5">
+                    {drv.tripCount} trips · ₹{Number(drv.totalRevenue || 0).toLocaleString("en-IN")}
+                  </p>
+                </div>
+                <ArrowUpRight size={14} className="shrink-0 text-[var(--fg-muted)]" />
+              </Link>
+            ))}
+          </div>
+        </section>
       )}
 
       {/* SlideOver for Add/Edit */}

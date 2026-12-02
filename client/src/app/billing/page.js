@@ -2,7 +2,8 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { FileText, Printer, Download, RefreshCw } from "lucide-react";
+import Link from "next/link";
+import { FileText, Printer, Download, RefreshCw, CarFront, ArrowUpRight } from "lucide-react";
 import { api } from "@/utils/api";
 import { useToast } from "@/components/ui/Toast";
 import { PageHeader, FormField, Select, Skeleton } from "@/components/ui/index";
@@ -143,7 +144,18 @@ export default function Billing() {
         transition={{ duration: 0.5 }}
         className="container mx-auto px-4 sm:px-6 md:px-12"
       >
-        <PageHeader title="Billing" description="Generate & download customer bills" />
+        <PageHeader
+          title="Billing"
+          description="Generate & download customer bills"
+          action={
+            <Link
+              href="/vehicles?tab=history"
+              className="h-10 px-4 rounded-xl border border-[var(--border)] font-mono text-xs uppercase tracking-widest text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--fg)]/5 transition-all inline-flex items-center gap-2"
+            >
+              <CarFront size={14} className="text-amber-500" /> Vehicle Bills <ArrowUpRight size={12} />
+            </Link>
+          }
+        />
 
         {/* Selectors */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-8 max-w-xl">

@@ -2,7 +2,8 @@
 
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { motion } from "framer-motion";
-import { FileText, Plus, Search, Trash2, Truck, Clock, ShoppingCart, Download, X } from "lucide-react";
+import Link from "next/link";
+import { FileText, Plus, Search, Trash2, Truck, Clock, ShoppingCart, Download, X, CarFront } from "lucide-react";
 import { AnimatePresence } from "framer-motion";
 import { api } from "@/utils/api";
 import { useToast } from "@/components/ui/Toast";
@@ -507,6 +508,9 @@ export default function Entries() {
         action={
           <div className="flex items-center gap-2">
             <div className="hidden sm:flex items-center gap-2 mr-2">
+              <Link href="/vehicles" className="h-9 px-3 rounded-xl border border-[var(--border)] font-mono text-xs uppercase tracking-widest text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--fg)]/5 transition-all inline-flex items-center gap-1.5">
+                <CarFront size={13} className="text-amber-500" /> Fleet Desk
+              </Link>
               <button onClick={() => setExportOpen(true)} className="h-9 px-4 rounded-xl border border-[var(--border)] font-mono text-xs uppercase tracking-widest text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--fg)]/5 transition-all inline-flex items-center gap-2">
                 <Download size={13} /> Export Data
               </button>

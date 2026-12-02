@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
   ArrowUpRight, ArrowDownRight, Activity, Users, FileText,
-  CalendarDays, TrendingUp, Zap, Clock
+  CalendarDays, TrendingUp, Zap, Clock, Car
 } from "lucide-react";
 import { api } from "@/utils/api";
 import { useAuth } from "@/contexts/AuthContext";
@@ -176,6 +176,9 @@ export default function Dashboard() {
   const [time, setTime] = useState(new Date());
   const [seasons, setSeasons] = useState([]);
   const [selectedSeasonId, setSelectedSeasonId] = useState("");
+  const [periodMode, setPeriodMode] = useState("all");
+  const [periodMonth, setPeriodMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [periodYear, setPeriodYear] = useState(() => String(new Date().getFullYear()));
   const [scrambling, setScrambling] = useState(false);
 
   const getGreeting = () => {
@@ -193,7 +196,10 @@ export default function Dashboard() {
 
   useEffect(() => {
     setLoading(true);
-    const params = selectedSeasonId ? { seasonId: selectedSeasonId } : {};
+    const params = {};
+    if (selectedSeasonId) params.seasonId = selectedSeasonId;
+    if (periodMode === "month" && periodMonth) params.month = periodMonth;
+    if (periodMode === "year" && periodYear) params.year = periodYear;
     api.getDashboard(params)
       .then(d => {
         setData(d);
@@ -203,7 +209,7 @@ export default function Dashboard() {
         setTimeout(() => setScrambling(false), 700);
       })
       .catch(err => { setError(err.message); setLoading(false); });
-  }, [selectedSeasonId]);
+  }, [selectedSeasonId, periodMode, periodMonth, periodYear]);
 
   if (loading && !data) {
     return (
@@ -227,7 +233,7 @@ export default function Dashboard() {
     );
   }
 
-  const { metrics, today, activeSeason, topOutstandingCustomers } = data;
+  const { metrics, today, activeSeason, topOutstandingCustomers, vehicleSummary } = data;
 
   const displayName = user?.full_name || user?.username || "ADMIN";
 
@@ -276,23 +282,68 @@ export default function Dashboard() {
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.8, ease: [0.22, 1, 0.36, 1], delay: 0.15 }}
-          className="w-full md:w-64 shrink-0 flex flex-col gap-2 mt-4 md:mt-0"
+          className="w-full md:w-72 shrink-0 flex flex-col gap-2.5 mt-4 md:mt-0"
         >
           <span className="font-mono text-[9px] sm:text-[10px] tracking-widest uppercase text-[var(--fg-muted)]">
-            Season Filter
+            Season & Period Filter
           </span>
           <Select
             value={selectedSeasonId}
             onChange={(e) => setSelectedSeasonId(e.target.value)}
             className="w-full"
           >
-            <option value="">All Seasons</option>
+            <option value="">All Seasons (Optional)</option>
             {seasons.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name}
               </option>
             ))}
           </Select>
+
+          <div className="grid grid-cols-2 gap-2">
+            <Select
+              value={periodMode}
+              onChange={(e) => setPeriodMode(e.target.value)}
+              className="w-full"
+            >
+              <option value="all">All Time</option>
+              <option value="month">Monthly</option>
+              <option value="year">Yearly</option>
+            </Select>
+
+            {periodMode === "month" && (
+              <input
+                type="month"
+                value={periodMonth}
+                onChange={(e) => setPeriodMonth(e.target.value)}
+                className="w-full px-3 rounded-xl bg-white dark:bg-[#111] border border-[var(--border)] text-[var(--fg)] text-xs font-mono focus:outline-none focus:border-[var(--fg)]/30"
+                style={{ minHeight: "42px" }}
+              />
+            )}
+
+            {periodMode === "year" && (
+              <Select
+                value={periodYear}
+                onChange={(e) => setPeriodYear(e.target.value)}
+                className="w-full"
+              >
+                {[0, 1, 2, 3].map((offset) => {
+                  const y = String(new Date().getFullYear() - offset);
+                  return <option key={y} value={y}>{y}</option>;
+                })}
+              </Select>
+            )}
+
+            {periodMode === "all" && (
+              <Link
+                href="/vehicles"
+                className="inline-flex items-center justify-center gap-1.5 px-3 rounded-xl border border-[var(--border)] bg-white dark:bg-[#111] font-mono text-[10px] uppercase tracking-widest text-[var(--fg-muted)] hover:text-[var(--fg)] transition-colors"
+                style={{ minHeight: "42px" }}
+              >
+                <Car size={12} /> Vehicles
+              </Link>
+            )}
+          </div>
         </motion.div>
       </section>
 
@@ -335,9 +386,10 @@ export default function Dashboard() {
       {/* Quick Actions */}
       <section>
         <h2 className="font-mono text-[10px] uppercase tracking-widest text-[var(--fg-muted)] mb-4">Quick Actions</h2>
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
           {[
             { label: "Add Entry", desc: "Trips & Hours", href: "/entries", icon: <FileText size={18} />, textColor: "text-blue-500", bgColor: "bg-blue-500/10 dark:bg-blue-500/5 border border-blue-500/15", glow: "#3b82f6" },
+            { label: "Vehicle Trips", desc: "Fleet & Billing", href: "/vehicles", icon: <Car size={18} />, textColor: "text-amber-500", bgColor: "bg-amber-500/10 dark:bg-amber-500/5 border border-amber-500/15", glow: "#f59e0b" },
             { label: "Record Payment", desc: "Collections", href: "/payments", icon: <Zap size={18} />, textColor: "text-green-500", bgColor: "bg-green-500/10 dark:bg-green-500/5 border border-green-500/15", glow: "#10b981" },
             { label: "New Customer", desc: "Directory", href: "/customers", icon: <Users size={18} />, textColor: "text-orange-500", bgColor: "bg-orange-500/10 dark:bg-orange-500/5 border border-orange-500/15", glow: "#f97316" },
             { label: "Generate Bill", desc: "Invoicing", href: "/billing", icon: <FileText size={18} />, textColor: "text-purple-500", bgColor: "bg-purple-500/10 dark:bg-purple-500/5 border border-purple-500/15", glow: "#a855f7" },
@@ -383,6 +435,73 @@ export default function Dashboard() {
           ))}
         </div>
       </section>
+
+      {/* Vehicle & Trip Summary */}
+      {vehicleSummary && (
+        <section>
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="font-mono text-[10px] uppercase tracking-widest text-[var(--fg-muted)]">
+              Vehicle & Trip Summary
+            </h2>
+            <Link
+              href={
+                selectedSeasonId
+                  ? `/vehicles?seasonId=${selectedSeasonId}&tab=history`
+                  : periodMode === "month" && periodMonth
+                  ? `/vehicles?month=${periodMonth}&tab=history`
+                  : "/vehicles"
+              }
+              className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-widest text-[var(--fg-muted)] hover:text-[var(--fg)] transition-colors"
+            >
+              Open Module <ArrowUpRight size={12} />
+            </Link>
+          </div>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            {[
+              { label: "Total Trips", value: String(vehicleSummary.totalTrips || 0) },
+              { label: "Today's Trips", value: String(vehicleSummary.todayTrips || 0) },
+              { label: "Trip Revenue", value: fmtShort(vehicleSummary.totalRevenue || 0) },
+              { label: "Trip Pending", value: fmtShort(vehicleSummary.pendingPayments || 0) },
+            ].map((item) => (
+              <Link
+                key={item.label}
+                href={
+                  selectedSeasonId
+                    ? `/vehicles?seasonId=${selectedSeasonId}&tab=history`
+                    : periodMode === "month" && periodMonth
+                    ? `/vehicles?month=${periodMonth}&tab=history`
+                    : "/vehicles"
+                }
+                className="flex flex-col gap-2 p-4 sm:p-5 rounded-2xl bg-white dark:bg-[#111] shadow-sm border border-[var(--border)] hover:shadow-md transition-all"
+              >
+                <span className="font-mono text-[9px] sm:text-[10px] uppercase tracking-widest text-[var(--fg-muted)]">
+                  {item.label}
+                </span>
+                <span className="font-mono font-medium text-xl sm:text-2xl tracking-tighter text-[var(--fg)]">
+                  {item.value}
+                </span>
+              </Link>
+            ))}
+          </div>
+
+          {vehicleSummary.byVehicle?.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 mt-3">
+              {vehicleSummary.byVehicle.map((bv) => (
+                <Link
+                  key={bv.vehicleId}
+                  href={`/vehicles?vehicleId=${bv.vehicleId}&tab=history`}
+                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-[var(--border)] bg-white dark:bg-[#111] font-mono text-[10px] text-[var(--fg-muted)] hover:text-[var(--fg)] transition-colors"
+                >
+                  <Car size={11} className="text-amber-500" />
+                  <span className="text-[var(--fg)]">{bv.vehicleName}</span>
+                  <span>· {bv.trips} trips</span>
+                  <span>· {fmtShort(bv.revenue)}</span>
+                </Link>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Top Debtors */}
       <section className="w-full">

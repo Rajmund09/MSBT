@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import Link from "next/link";
-import { Users, Plus, Search, Edit2, Trash2, ChevronRight, Phone, MapPin, TrendingUp, Download, Filter } from "lucide-react";
+import { Users, Plus, Search, Edit2, Trash2, ChevronRight, Phone, MapPin, TrendingUp, Download, Filter, CarFront } from "lucide-react";
 import { api } from "@/utils/api";
 import { useToast } from "@/components/ui/Toast";
 import Modal from "@/components/ui/Modal";
@@ -131,6 +131,11 @@ function CustomerRow({ customer, onEdit, onDelete, index, checkPerm }) {
             <span className={`text-[10px] px-2 py-0.5 rounded-full font-mono uppercase tracking-wider ${customer.status === 'active' ? 'bg-green-500/10 text-green-400' : 'bg-red-500/10 text-red-400'}`}>
               {customer.status}
             </span>
+            {Number(customer.vehicleTripsCount || 0) > 0 && (
+              <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-mono bg-amber-500/10 text-amber-500 border border-amber-500/20">
+                <CarFront size={10} /> {customer.vehicleTripsCount} Vehicle ({fmt(customer.vehicleRevenue)})
+              </span>
+            )}
           </div>
         </div>
       </div>
@@ -278,6 +283,8 @@ export default function Customers() {
       result = result.filter(c => c.outstanding > 0);
     } else if (paymentStatus === "paid") {
       result = result.filter(c => c.outstanding <= 0 && c.totalRevenue > 0);
+    } else if (paymentStatus === "vehicles") {
+      result = result.filter(c => Number(c.vehicleTripsCount || 0) > 0);
     }
 
     // Apply search
@@ -401,6 +408,7 @@ export default function Customers() {
               <option value="all">All Status</option>
               <option value="outstanding">Outstanding Due</option>
               <option value="paid">Fully Paid</option>
+              <option value="vehicles">With Vehicle Trips</option>
             </Select>
           </motion.div>
         )}

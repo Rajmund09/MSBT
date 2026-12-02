@@ -9,7 +9,8 @@ import {
 import { api } from "@/utils/api";
 import { useToast } from "@/components/ui/Toast";
 import { PageHeader, Skeleton, Select } from "@/components/ui/index";
-import { BarChart2 } from "lucide-react";
+import Link from "next/link";
+import { BarChart2, CarFront, ArrowUpRight, Users } from "lucide-react";
 
 const COLORS = ["#818cf8", "#a78bfa", "#fb923c", "#34d399", "#f43f5e", "#06b6d4", "#eab308"];
 const THEME_COLORS = { Trip: "#818cf8", Hour: "#c084fc", Minute: "#a78bfa", Trade: "#fb923c" };
@@ -57,6 +58,9 @@ export default function Analytics() {
   const [loading, setLoading] = useState(true);
   const [seasons, setSeasons] = useState([]);
   const [selectedSeason, setSelectedSeason] = useState("");
+  const [periodMode, setPeriodMode] = useState("all"); // all | month | year
+  const [periodMonth, setPeriodMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [periodYear, setPeriodYear] = useState(() => String(new Date().getFullYear()));
 
   useEffect(() => {
     api.getSeasons().then(setSeasons).catch(() => {});
@@ -64,7 +68,11 @@ export default function Analytics() {
 
   useEffect(() => {
     setLoading(true);
-    api.getAnalytics(selectedSeason ? { seasonId: selectedSeason } : {})
+    const params = {};
+    if (selectedSeason) params.seasonId = selectedSeason;
+    if (periodMode === "month" && periodMonth) params.month = periodMonth;
+    if (periodMode === "year" && periodYear) params.year = periodYear;
+    api.getAnalytics(params)
       .then(d => {
         // Coerce numerical values returned as strings by PostgreSQL pg client
         if (d) {
@@ -88,7 +96,8 @@ export default function Analytics() {
             d.seasonStats = d.seasonStats.map(x => ({
               ...x,
               revenue: Number(x.revenue) || 0,
-              paid: Number(x.paid) || 0
+              paid: Number(x.paid) || 0,
+              vehicle_revenue: Number(x.vehicle_revenue) || 0,
             }));
           }
         }
@@ -99,7 +108,7 @@ export default function Analytics() {
         toast(err.message, "error");
         setLoading(false);
       });
-  }, [selectedSeason]);
+  }, [selectedSeason, periodMode, periodMonth, periodYear, toast]);
 
   const monthFmt = (m) => {
     if (!m) return "";
@@ -132,16 +141,47 @@ export default function Analytics() {
     >
       <PageHeader
         title="Analytics"
-        description="Business intelligence & performance metrics"
+        description="Business intelligence & vehicle performance metrics"
         action={
-          <Select
-            value={selectedSeason}
-            onChange={e => setSelectedSeason(e.target.value)}
-            className="w-48 h-10"
-          >
-            <option value="">All Seasons</option>
-            {seasons.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-          </Select>
+          <div className="flex flex-wrap items-center gap-2">
+            <Select
+              value={selectedSeason}
+              onChange={e => setSelectedSeason(e.target.value)}
+              className="w-40 sm:w-44 h-10"
+            >
+              <option value="">All Seasons (Optional)</option>
+              {seasons.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </Select>
+            <Select
+              value={periodMode}
+              onChange={e => setPeriodMode(e.target.value)}
+              className="w-32 h-10"
+            >
+              <option value="all">All Time</option>
+              <option value="month">Monthly</option>
+              <option value="year">Yearly</option>
+            </Select>
+            {periodMode === "month" && (
+              <input
+                type="month"
+                value={periodMonth}
+                onChange={e => setPeriodMonth(e.target.value)}
+                className="h-10 px-3 rounded-xl bg-white dark:bg-[#111] border border-[var(--border)] text-xs font-mono text-[var(--fg)]"
+              />
+            )}
+            {periodMode === "year" && (
+              <Select
+                value={periodYear}
+                onChange={e => setPeriodYear(e.target.value)}
+                className="w-28 h-10"
+              >
+                {[0, 1, 2, 3].map(off => {
+                  const y = String(new Date().getFullYear() - off);
+                  return <option key={y} value={y}>{y}</option>;
+                })}
+              </Select>
+            )}
+          </div>
         }
       />
 
@@ -236,6 +276,119 @@ export default function Analytics() {
           </ResponsiveContainer>
         </ChartCard>
       </div>
+
+      {/* Vehicle & Fleet Analytics Section */}
+      <section className="mt-8 sm:mt-10 flex flex-col gap-5 pb-12">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-3">
+          <div className="flex items-center gap-2 font-mono text-xs uppercase tracking-widest text-[var(--fg-muted)]">
+            <CarFront size={14} className="text-amber-500" />
+            <span>Fleet & Trip Intelligence</span>
+          </div>
+          <Link
+            href="/vehicles?tab=history"
+            className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-widest text-[var(--fg-muted)] hover:text-[var(--fg)] transition-colors"
+          >
+            Open Vehicles Desk <ArrowUpRight size={12} />
+          </Link>
+        </div>
+
+        {/* Vehicle KPI Strip */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          {[
+            { label: "Total Trips", val: String(data?.tripOverview?.totalTrips || 0) },
+            { label: "Fleet Revenue", val: fmt(data?.tripOverview?.revenue || 0) },
+            { label: "Trip Collected", val: fmt(data?.tripOverview?.paid || 0), green: true },
+            { label: "Total Distance", val: `${data?.tripOverview?.distanceKm || 0} km` },
+          ].map((tile) => (
+            <div
+              key={tile.label}
+              className="p-4 rounded-2xl bg-[var(--nav-bg)] border border-[var(--fg)]/15 flex flex-col gap-1.5"
+            >
+              <span className="font-mono text-[10px] uppercase tracking-widest text-[var(--fg-muted)]">{tile.label}</span>
+              <span className={`font-mono text-lg sm:text-2xl font-medium ${tile.green ? "text-emerald-500" : "text-[var(--fg)]"}`}>
+                {loading ? "…" : tile.val}
+              </span>
+            </div>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
+          {/* Vehicle Fleet Performance */}
+          <ChartCard title="Revenue by Vehicle (Fleet Breakdown)" loading={loading}>
+            {(data?.vehicleStats || []).length === 0 ? (
+              <p className="font-mono text-xs text-[var(--fg-muted)] py-12 text-center">No vehicle trips recorded in this period.</p>
+            ) : (
+              <ResponsiveContainer width="100%" height={220}>
+                <BarChart data={data.vehicleStats} margin={{ left: -10, right: 10 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                  <XAxis dataKey="name" tick={{ fill: "var(--fg-muted)", fontSize: 10, fontFamily: "monospace" }} />
+                  <YAxis tick={{ fill: "var(--fg-muted)", fontSize: 10, fontFamily: "monospace" }} tickFormatter={fmtShort} width={44} />
+                  <Tooltip content={<CustomTooltip />} />
+                  <Bar dataKey="revenue" name="Billed" fill="#f59e0b" fillOpacity={0.7} radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="paid" name="Collected" fill="#10b981" fillOpacity={0.75} radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
+          </ChartCard>
+
+          {/* Monthly / Yearly Trip Revenue */}
+          <ChartCard title={periodMode === "year" ? "Trip Revenue (Yearly)" : "Trip Revenue (Monthly)"} loading={loading}>
+            {(periodMode === "year" ? (data?.tripRevenueByYear || []) : (data?.tripRevenueByMonth || [])).length === 0 ? (
+              <p className="font-mono text-xs text-[var(--fg-muted)] py-12 text-center">No monthly/yearly trip series yet.</p>
+            ) : (
+              <ResponsiveContainer width="100%" height={220}>
+                <BarChart
+                  data={
+                    periodMode === "year"
+                      ? (data?.tripRevenueByYear || []).map((r) => ({ label: r.year, revenue: r.revenue, paid: r.paid }))
+                      : (data?.tripRevenueByMonth || []).map((r) => ({ label: monthFmt(r.month), revenue: r.revenue, paid: r.paid }))
+                  }
+                  margin={{ left: -10, right: 10 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                  <XAxis dataKey="label" tick={{ fill: "var(--fg-muted)", fontSize: 10, fontFamily: "monospace" }} />
+                  <YAxis tick={{ fill: "var(--fg-muted)", fontSize: 10, fontFamily: "monospace" }} tickFormatter={fmtShort} width={44} />
+                  <Tooltip content={<CustomTooltip />} />
+                  <Bar dataKey="revenue" name="Revenue" fill="var(--fg)" fillOpacity={0.35} radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="paid" name="Collected" fill="#10b981" fillOpacity={0.75} radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
+          </ChartCard>
+        </div>
+
+        {/* Driver Attribution Strip */}
+        {(data?.driverStats || []).length > 0 && (
+          <div className="p-5 rounded-3xl bg-[var(--nav-bg)] border border-[var(--fg)]/15">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="font-mono text-[11px] uppercase tracking-widest text-[var(--fg-muted)] flex items-center gap-2">
+                <Users size={13} /> Driver Attribution
+              </h3>
+              <Link href="/users" className="font-mono text-[10px] uppercase tracking-widest text-[var(--fg-muted)] hover:text-[var(--fg)]">
+                Staff Directory →
+              </Link>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {data.driverStats.map((d) => (
+                <Link
+                  key={`${d.userId || "ext"}-${d.name}`}
+                  href={`/vehicles?driver=${encodeURIComponent(d.name)}&tab=history`}
+                  className="flex items-center justify-between p-3.5 rounded-2xl border border-[var(--border)] bg-[var(--bg)] hover:border-[var(--fg)]/25 transition-colors font-mono text-xs"
+                >
+                  <div>
+                    <div className="font-display text-base text-[var(--fg)]">{d.name}</div>
+                    <div className="text-[10px] text-[var(--fg-muted)]">{d.trips} trips</div>
+                  </div>
+                  <div className="text-right">
+                    <div className="font-medium text-[var(--fg)]">{fmt(d.revenue)}</div>
+                    <div className="text-[10px] text-emerald-500">{fmt(d.paid)} paid</div>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
     </motion.main>
   );
 }

@@ -2,7 +2,8 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { CalendarDays, Plus, Archive, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { CalendarDays, Plus, Archive, Trash2, CarFront, ArrowUpRight, Calendar } from "lucide-react";
 import { api } from "@/utils/api";
 import { useToast } from "@/components/ui/Toast";
 import Modal from "@/components/ui/Modal";
@@ -111,6 +112,20 @@ function SeasonCard({ season, onStatusChange, onDelete, index }) {
         </div>
       </div>
 
+      {/* Optional linked Vehicle Trips */}
+      <div className="flex items-center justify-between gap-2 pt-3 border-t border-dashed border-[var(--border)] font-mono text-[11px]">
+        <span className="inline-flex items-center gap-1.5 text-[var(--fg-muted)]">
+          <CarFront size={12} className="text-amber-500" />
+          <span>{season.vehicleTrips?.count || 0} Vehicle Trips · {fmt(season.vehicleTrips?.revenue || 0)}</span>
+        </span>
+        <Link
+          href={`/vehicles?seasonId=${season.id}&tab=history`}
+          className="inline-flex items-center gap-1 text-[10px] uppercase tracking-widest text-[var(--fg)] hover:underline shrink-0"
+        >
+          Trips <ArrowUpRight size={11} />
+        </Link>
+      </div>
+
       {/* Actions */}
       <div className="flex gap-2 mt-1">
         {season.status !== "Archived" && (
@@ -155,6 +170,8 @@ function SeasonCard({ season, onStatusChange, onDelete, index }) {
 export default function Seasons() {
   const toast = useToast();
   const [seasons, setSeasons] = useState([]);
+  const [periods, setPeriods] = useState({ monthly: [], yearly: [] });
+  const [viewMode, setViewMode] = useState("seasons"); // seasons | monthly | yearly
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
@@ -164,8 +181,12 @@ export default function Seasons() {
 
   const fetchSeasons = useCallback(async () => {
     try {
-      const data = await api.getSeasons();
+      const [data, periodData] = await Promise.all([
+        api.getSeasons(),
+        api.getSeasonPeriods().catch(() => ({ monthly: [], yearly: [] })),
+      ]);
       setSeasons(data);
+      setPeriods(periodData || { monthly: [], yearly: [] });
     } catch (err) {
       toast(err.message || "Failed to load seasons", "error");
     } finally {
@@ -227,8 +248,8 @@ export default function Seasons() {
       className="container mx-auto px-4 sm:px-6 md:px-12"
     >
       <PageHeader
-        title="Seasons"
-        description={`${seasons.length} periods · Financial Calendar`}
+        title="Seasons & Periods"
+        description={`${seasons.length} optional seasons · Monthly & yearly ledgers`}
         action={
           <AddButton onClick={() => { if (checkPerm('seasons', 'create')) setCreateOpen(true); }}>
             <Plus size={14} />
@@ -237,36 +258,140 @@ export default function Seasons() {
         }
       />
 
-      {loading ? (
-        <TableSkeleton />
-      ) : seasons.length === 0 ? (
-        <EmptyState
-          icon={<CalendarDays size={48} />}
-          title="No seasons yet"
-          description="Create a season to start tracking entries and payments"
-          action={<AddButton onClick={() => { if (checkPerm('seasons', 'create')) setCreateOpen(true); }}><Plus size={14} /> New Season</AddButton>}
-        />
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {seasons.map((s, i) => (
-            <SeasonCard
-              key={s.id}
-              season={s}
-              index={i}
-              onStatusChange={(season, newStatus) => {
-                const actionMap = { Active: "edit", Closed: "edit", Archived: "archive" };
-                if (checkPerm('seasons', actionMap[newStatus])) {
-                  setStatusTarget({ season, newStatus });
-                }
-              }}
-              onDelete={(season) => {
-                if (checkPerm('seasons', 'delete')) {
-                  setDeleteTarget(season);
-                }
-              }}
-            />
+      {/* Mode Switcher: Optional Seasons | Monthly | Yearly */}
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+        <div className="inline-flex p-1 rounded-2xl border border-[var(--border)] bg-[var(--fg)]/[0.03] gap-1">
+          {[
+            { id: "seasons", label: `Seasons (${seasons.length})` },
+            { id: "monthly", label: `Monthly (${periods.monthly?.length || 0})` },
+            { id: "yearly", label: `Yearly (${periods.yearly?.length || 0})` },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setViewMode(tab.id)}
+              className={`px-3.5 py-2 rounded-xl font-mono text-[10px] sm:text-xs uppercase tracking-widest transition-all ${
+                viewMode === tab.id
+                  ? "bg-[var(--fg)] text-[var(--bg)] font-medium"
+                  : "text-[var(--fg-muted)] hover:text-[var(--fg)]"
+              }`}
+              style={{ minHeight: "38px" }}
+            >
+              {tab.label}
+            </button>
           ))}
         </div>
+
+        <Link
+          href="/vehicles?seasonId=__none__&tab=history"
+          className="inline-flex items-center gap-1.5 font-mono text-[10px] sm:text-xs uppercase tracking-widest text-[var(--fg-muted)] hover:text-[var(--fg)] transition-colors"
+        >
+          <CarFront size={13} className="text-amber-500" />
+          Standalone Vehicle Trips <ArrowUpRight size={12} />
+        </Link>
+      </div>
+
+      {loading ? (
+        <TableSkeleton />
+      ) : viewMode === "seasons" ? (
+        seasons.length === 0 ? (
+          <EmptyState
+            icon={<CalendarDays size={48} />}
+            title="No seasons yet"
+            description="Seasons are optional for vehicles, or create one for harvest tracking"
+            action={<AddButton onClick={() => { if (checkPerm('seasons', 'create')) setCreateOpen(true); }}><Plus size={14} /> New Season</AddButton>}
+          />
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {seasons.map((s, i) => (
+              <SeasonCard
+                key={s.id}
+                season={s}
+                index={i}
+                onStatusChange={(season, newStatus) => {
+                  const actionMap = { Active: "edit", Closed: "edit", Archived: "archive" };
+                  if (checkPerm('seasons', actionMap[newStatus])) {
+                    setStatusTarget({ season, newStatus });
+                  }
+                }}
+                onDelete={(season) => {
+                  if (checkPerm('seasons', 'delete')) {
+                    setDeleteTarget(season);
+                  }
+                }}
+              />
+            ))}
+          </div>
+        )
+      ) : (
+        (() => {
+          const rows = viewMode === "monthly" ? (periods.monthly || []) : (periods.yearly || []);
+          const formatPeriodTitle = (p) => {
+            if (viewMode === "yearly") return `Year ${p}`;
+            const [y, m] = String(p).split("-");
+            const dt = new Date(Number(y), Number(m) - 1, 1);
+            return Number.isNaN(dt.getTime()) ? p : dt.toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+          };
+          return rows.length === 0 ? (
+            <EmptyState
+              icon={<Calendar size={48} />}
+              title={`No ${viewMode} records`}
+              description="Entries or vehicle trips logged with dates will appear automatically here."
+            />
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {rows.map((row) => (
+                <div
+                  key={row.period}
+                  className="p-5 sm:p-6 rounded-2xl bg-[var(--nav-bg)] backdrop-blur-md border border-[var(--fg)]/15 flex flex-col gap-4"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-display text-xl text-[var(--fg)]">{formatPeriodTitle(row.period)}</h3>
+                    <span className="px-2.5 py-0.5 rounded-full border border-[var(--border)] font-mono text-[10px] uppercase tracking-widest text-[var(--fg-muted)]">
+                      {viewMode === "monthly" ? "Month" : "Year"}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-3 border-t border-[var(--border)] pt-4">
+                    <div>
+                      <p className="text-[10px] font-mono uppercase tracking-widest text-[var(--fg-muted)]">Total Rev</p>
+                      <p className="font-mono text-sm mt-1">{fmt(row.totalRevenue)}</p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-mono uppercase tracking-widest text-[var(--fg-muted)]">Collected</p>
+                      <p className="font-mono text-sm mt-1 text-emerald-500">{fmt(row.totalCollected)}</p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-mono uppercase tracking-widest text-[var(--fg-muted)]">Due</p>
+                      <p className={`font-mono text-sm mt-1 ${row.totalOutstanding > 0 ? "text-red-400" : ""}`}>{fmt(row.totalOutstanding)}</p>
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-[var(--border)] bg-[var(--fg)]/[0.02] p-3 font-mono text-[11px] flex flex-col gap-1.5">
+                    <div className="flex justify-between text-[var(--fg-muted)]">
+                      <span>Entries ({row.entryCount})</span>
+                      <span className="text-[var(--fg)]">{fmt(row.entryRevenue)}</span>
+                    </div>
+                    <div className="flex justify-between items-center text-[var(--fg-muted)]">
+                      <span className="inline-flex items-center gap-1.5">
+                        <CarFront size={11} className="text-amber-500" />
+                        Vehicle Trips ({row.tripCount})
+                      </span>
+                      <span className="text-[var(--fg)]">{fmt(row.vehicleRevenue)}</span>
+                    </div>
+                  </div>
+
+                  <Link
+                    href={viewMode === "monthly" ? `/vehicles?month=${row.period}&tab=history` : "/vehicles?tab=history"}
+                    className="inline-flex items-center justify-center gap-1.5 h-10 rounded-xl border border-[var(--border)] hover:bg-[var(--fg)]/5 font-mono text-[10px] uppercase tracking-widest text-[var(--fg)] transition-colors"
+                  >
+                    Open Vehicle Trips <ArrowUpRight size={12} />
+                  </Link>
+                </div>
+              ))}
+            </div>
+          );
+        })()
       )}
 
       <Modal isOpen={createOpen} onClose={() => setCreateOpen(false)} title="New Season">

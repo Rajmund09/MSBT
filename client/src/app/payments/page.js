@@ -2,7 +2,8 @@
 
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { motion } from "framer-motion";
-import { Wallet, Plus, Search, Trash2, CreditCard, Banknote, Smartphone, Receipt, Download } from "lucide-react";
+import Link from "next/link";
+import { Wallet, Plus, Search, Trash2, CreditCard, Banknote, Smartphone, Receipt, Download, CarFront } from "lucide-react";
 import { api } from "@/utils/api";
 import { useToast } from "@/components/ui/Toast";
 import Modal from "@/components/ui/Modal";
@@ -289,6 +290,9 @@ export default function Payments() {
         action={
           <div className="flex items-center gap-2">
             <div className="hidden sm:flex items-center gap-2 mr-2">
+              <Link href="/vehicles?tab=history" className="h-9 px-3 rounded-xl border border-[var(--border)] font-mono text-xs uppercase tracking-widest text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--fg)]/5 transition-all inline-flex items-center gap-1.5">
+                <CarFront size={13} className="text-amber-500" /> Vehicle Dues
+              </Link>
               <button onClick={() => exportToCSV(formatPaymentsForExport(payments), "MSBT_Payments")} className="h-9 px-3 rounded-xl border border-[var(--border)] font-mono text-xs uppercase tracking-widest text-[var(--fg-muted)] hover:text-[var(--fg)] hover:bg-[var(--fg)]/5 transition-all inline-flex items-center gap-1.5">
                 <Download size={13} /> CSV
               </button>
