@@ -119,3 +119,74 @@ CREATE TABLE IF NOT EXISTS tasks (
 
 CREATE INDEX IF NOT EXISTS idx_tasks_date ON tasks(due_date);
 CREATE INDEX IF NOT EXISTS idx_tasks_assignee ON tasks(assigned_to);
+
+-- 9. Vehicles Table
+CREATE TABLE IF NOT EXISTS vehicles (
+    id VARCHAR(36) PRIMARY KEY,
+    name VARCHAR(100) NOT NULL,
+    vehicle_type VARCHAR(40) NOT NULL DEFAULT 'Car',
+    registration_no VARCHAR(40) DEFAULT '',
+    default_capacity INTEGER,
+    default_driver VARCHAR(100) NOT NULL DEFAULT 'Damru',
+    default_driver_user_id VARCHAR(36) REFERENCES users(id) ON DELETE SET NULL,
+    visual_key VARCHAR(40) NOT NULL DEFAULT 'car',
+    status VARCHAR(20) NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive')),
+    notes TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 10. Trips Table
+CREATE TABLE IF NOT EXISTS trips (
+    id VARCHAR(36) PRIMARY KEY,
+    bill_number VARCHAR(50) UNIQUE NOT NULL,
+    customer_name VARCHAR(150) NOT NULL,
+    customer_id VARCHAR(36) REFERENCES customers(id) ON DELETE SET NULL,
+    season_id VARCHAR(36) REFERENCES seasons(id) ON DELETE SET NULL,
+    vehicle_id VARCHAR(36) NOT NULL REFERENCES vehicles(id) ON DELETE RESTRICT,
+    vehicle_name VARCHAR(100) NOT NULL,
+    vehicle_type VARCHAR(40) NOT NULL DEFAULT 'Car',
+    driver_name VARCHAR(100) NOT NULL DEFAULT 'Damru',
+    driver_user_id VARCHAR(36) REFERENCES users(id) ON DELETE SET NULL,
+    trip_date DATE NOT NULL,
+    trip_time VARCHAR(10),
+    from_location VARCHAR(200) NOT NULL,
+    to_location VARCHAR(200) NOT NULL,
+    passenger_count INTEGER,
+    pricing_type VARCHAR(20) NOT NULL CHECK (pricing_type IN ('fixed', 'per_km', 'custom')),
+    distance_km DECIMAL(10,2),
+    rate_per_km DECIMAL(10,2),
+    calculated_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
+    final_amount DECIMAL(12,2) NOT NULL CHECK (final_amount >= 0),
+    amount_paid DECIMAL(12,2) NOT NULL DEFAULT 0 CHECK (amount_paid >= 0),
+    remaining_balance DECIMAL(12,2) NOT NULL DEFAULT 0,
+    payment_status VARCHAR(20) NOT NULL DEFAULT 'Unpaid' CHECK (payment_status IN ('Paid', 'Partial', 'Unpaid')),
+    payment_method VARCHAR(40),
+    bill_generated INTEGER NOT NULL DEFAULT 0,
+    bill_generated_at TIMESTAMP,
+    notes TEXT,
+    created_by VARCHAR(36) REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 11. Trip Payments Table
+CREATE TABLE IF NOT EXISTS trip_payments (
+    id VARCHAR(36) PRIMARY KEY,
+    trip_id VARCHAR(36) NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+    amount DECIMAL(12,2) NOT NULL CHECK (amount > 0),
+    payment_method VARCHAR(40),
+    payment_date DATE NOT NULL,
+    notes TEXT,
+    created_by VARCHAR(36) REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_trips_date ON trips(trip_date);
+CREATE INDEX IF NOT EXISTS idx_trips_vehicle ON trips(vehicle_id);
+CREATE INDEX IF NOT EXISTS idx_trips_customer ON trips(customer_id);
+CREATE INDEX IF NOT EXISTS idx_trips_season ON trips(season_id);
+CREATE INDEX IF NOT EXISTS idx_trips_driver_user ON trips(driver_user_id);
+CREATE INDEX IF NOT EXISTS idx_trips_payment_status ON trips(payment_status);
+CREATE INDEX IF NOT EXISTS idx_trips_bill_number ON trips(bill_number);
+CREATE INDEX IF NOT EXISTS idx_trip_payments_trip ON trip_payments(trip_id);

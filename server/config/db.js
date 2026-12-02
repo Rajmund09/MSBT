@@ -45,13 +45,124 @@ const translateQuery = (sql) => {
   let translated = sql.replace(/\?/g, () => `$${counter++}`);
   // Replace SQLite strftime('%Y-%m', date) with PostgreSQL TO_CHAR(date, 'YYYY-MM')
   translated = translated.replace(/strftime\((['"]%Y-%m['"])\s*,\s*([^)]+)\)/gi, "TO_CHAR($2, 'YYYY-MM')");
+  // Replace SQLite strftime('%Y', date) with PostgreSQL TO_CHAR(date, 'YYYY')
+  translated = translated.replace(/strftime\((['"]%Y['"])\s*,\s*([^)]+)\)/gi, "TO_CHAR($2, 'YYYY')");
   return translated;
 };
+
+// Helper to ensure Vehicle & Trip tables and initial fleet exist across SQLite & PostgreSQL
+const ensureVehicleTablesSQLite = (dbInstance) => {
+  const runAsync = (sql, params = []) => new Promise((resolve, reject) => {
+    dbInstance.run(sql, params, (err) => (err ? reject(err) : resolve()));
+  });
+  const getAsync = (sql, params = []) => new Promise((resolve, reject) => {
+    dbInstance.get(sql, params, (err, row) => (err ? reject(err) : resolve(row)));
+  });
+  const allAsync = (sql, params = []) => new Promise((resolve, reject) => {
+    dbInstance.all(sql, params, (err, rows) => (err ? reject(err) : resolve(rows)));
+  });
+
+  const ensureColumn = async (table, colName, colDef) => {
+    const cols = await allAsync(`PRAGMA table_info(${table})`);
+    if (!cols.some((c) => c.name.toLowerCase() === colName.toLowerCase())) {
+      await runAsync(`ALTER TABLE ${table} ADD COLUMN ${colName} ${colDef}`);
+    }
+  };
+
+  return runAsync(`
+    CREATE TABLE IF NOT EXISTS vehicles (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      vehicle_type TEXT NOT NULL DEFAULT 'Car',
+      registration_no TEXT DEFAULT '',
+      default_capacity INTEGER,
+      default_driver TEXT NOT NULL DEFAULT 'Damru',
+      default_driver_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+      visual_key TEXT NOT NULL DEFAULT 'car',
+      status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive')),
+      notes TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+  `)
+    .then(() => runAsync(`
+      CREATE TABLE IF NOT EXISTS trips (
+        id TEXT PRIMARY KEY,
+        bill_number TEXT UNIQUE NOT NULL,
+        customer_name TEXT NOT NULL,
+        customer_id TEXT REFERENCES customers(id) ON DELETE SET NULL,
+        season_id TEXT REFERENCES seasons(id) ON DELETE SET NULL,
+        vehicle_id TEXT NOT NULL REFERENCES vehicles(id) ON DELETE RESTRICT,
+        vehicle_name TEXT NOT NULL,
+        vehicle_type TEXT NOT NULL DEFAULT 'Car',
+        driver_name TEXT NOT NULL DEFAULT 'Damru',
+        driver_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+        trip_date TEXT NOT NULL,
+        trip_time TEXT,
+        from_location TEXT NOT NULL,
+        to_location TEXT NOT NULL,
+        passenger_count INTEGER,
+        pricing_type TEXT NOT NULL CHECK (pricing_type IN ('fixed', 'per_km', 'custom')),
+        distance_km REAL,
+        rate_per_km REAL,
+        calculated_amount REAL NOT NULL DEFAULT 0,
+        final_amount REAL NOT NULL CHECK (final_amount >= 0),
+        amount_paid REAL NOT NULL DEFAULT 0 CHECK (amount_paid >= 0),
+        remaining_balance REAL NOT NULL DEFAULT 0,
+        payment_status TEXT NOT NULL DEFAULT 'Unpaid' CHECK (payment_status IN ('Paid', 'Partial', 'Unpaid')),
+        payment_method TEXT,
+        bill_generated INTEGER NOT NULL DEFAULT 0,
+        bill_generated_at TEXT,
+        notes TEXT,
+        created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )
+    `))
+    .then(() => runAsync(`
+      CREATE TABLE IF NOT EXISTS trip_payments (
+        id TEXT PRIMARY KEY,
+        trip_id TEXT NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+        amount REAL NOT NULL CHECK (amount > 0),
+        payment_method TEXT,
+        payment_date TEXT NOT NULL,
+        notes TEXT,
+        created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )
+    `))
+    .then(() => ensureColumn('vehicles', 'default_driver_user_id', 'TEXT REFERENCES users(id) ON DELETE SET NULL'))
+    .then(() => ensureColumn('trips', 'season_id', 'TEXT REFERENCES seasons(id) ON DELETE SET NULL'))
+    .then(() => ensureColumn('trips', 'driver_user_id', 'TEXT REFERENCES users(id) ON DELETE SET NULL'))
+    .then(() => runAsync("CREATE INDEX IF NOT EXISTS idx_trips_date ON trips(trip_date)"))
+    .then(() => runAsync("CREATE INDEX IF NOT EXISTS idx_trips_vehicle ON trips(vehicle_id)"))
+    .then(() => runAsync("CREATE INDEX IF NOT EXISTS idx_trips_customer ON trips(customer_id)"))
+    .then(() => runAsync("CREATE INDEX IF NOT EXISTS idx_trips_season ON trips(season_id)"))
+    .then(() => runAsync("CREATE INDEX IF NOT EXISTS idx_trips_driver_user ON trips(driver_user_id)"))
+    .then(() => runAsync("CREATE INDEX IF NOT EXISTS idx_trips_payment_status ON trips(payment_status)"))
+    .then(() => runAsync("CREATE INDEX IF NOT EXISTS idx_trips_bill_number ON trips(bill_number)"))
+    .then(() => runAsync("CREATE INDEX IF NOT EXISTS idx_trip_payments_trip ON trip_payments(trip_id)"))
+    .then(() => getAsync("SELECT COUNT(*) as count FROM vehicles"))
+    .then((res) => {
+      if (!res || Number(res.count) === 0) {
+        return runAsync(
+          `INSERT INTO vehicles (id, name, vehicle_type, registration_no, default_capacity, default_driver, visual_key, status, notes) VALUES
+           ('veh-rta-car', 'RTA Car', 'Car', '', 4, 'Damru', 'sedan', 'active', 'Primary organization car'),
+           ('veh-alto-car', 'Alto Car', 'Car', '', 4, 'Damru', 'hatchback', 'active', 'Compact organization car'),
+           ('veh-auto-01', 'Auto', 'Auto', '', NULL, 'Damru', 'auto', 'active', 'Organization auto rickshaw')`
+        );
+      }
+    });
+};
+
+let initPromise = null;
 
 const dbAdapter = {
   type: DB_TYPE,
   
-  initialize: async () => {
+  initialize: () => {
+    if (initPromise) return initPromise;
+    initPromise = (async () => {
     if (DB_TYPE === 'sqlite') {
       return new Promise((resolve, reject) => {
         // Ensure parent directory exists
@@ -97,7 +208,12 @@ const dbAdapter = {
                       return reject(err);
                     }
                     console.log('✅ SQLite Seeds applied successfully.');
-                    resolve();
+                    ensureVehicleTablesSQLite(dbInstance)
+                      .then(() => {
+                        console.log('✅ Vehicle & Trip tables verified/seeded.');
+                        resolve();
+                      })
+                      .catch(reject);
                   });
                 });
               } else {
@@ -183,12 +299,22 @@ const dbAdapter = {
                                     if (fkErr) reject(fkErr);
                                     else {
                                       console.log("SQLite entries table migration complete.");
-                                      resolve();
+                                      ensureVehicleTablesSQLite(dbInstance)
+                                        .then(() => {
+                                          console.log('✅ Vehicle & Trip tables verified/seeded.');
+                                          resolve();
+                                        })
+                                        .catch(reject);
                                     }
                                   });
                                 });
                               } else {
-                                resolve();
+                                ensureVehicleTablesSQLite(dbInstance)
+                                  .then(() => {
+                                    console.log('✅ Vehicle & Trip tables verified/seeded.');
+                                    resolve();
+                                  })
+                                  .catch(reject);
                               }
                             });
                           })
@@ -242,7 +368,7 @@ const dbAdapter = {
       try {
         // Verify/Create schema tables
         console.log('🔍 Running database schema verification...');
-        const requiredTables = ['users', 'seasons', 'customers', 'entries', 'payments', 'invoices', 'audit_logs', 'tasks'];
+        const requiredTables = ['users', 'seasons', 'customers', 'entries', 'payments', 'invoices', 'audit_logs', 'tasks', 'vehicles', 'trips', 'trip_payments'];
         const tableCheck = await dbInstance.query(
           "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'"
         );
@@ -261,9 +387,24 @@ const dbAdapter = {
           const schemaPath = path.join(__dirname, '../../database/schema.sql');
           const schemaSQL = fs.readFileSync(schemaPath, 'utf8');
           await dbInstance.query(schemaSQL);
+          const vehMigrationPath = path.join(__dirname, '../../database/003_vehicle_trip_management.sql');
+          if (fs.existsSync(vehMigrationPath)) {
+            const vehSQL = fs.readFileSync(vehMigrationPath, 'utf8');
+            await dbInstance.query(vehSQL);
+          }
           console.log('✅ Production PostgreSQL Schema verified/applied.');
         } else {
           console.log('✅ All required database tables exist.');
+          const vehCount = await dbInstance.query('SELECT COUNT(*) as count FROM vehicles');
+          if (!vehCount.rows[0] || Number(vehCount.rows[0].count) === 0) {
+            await dbInstance.query(
+              `INSERT INTO vehicles (id, name, vehicle_type, registration_no, default_capacity, default_driver, visual_key, status, notes) VALUES
+               ('veh-rta-car', 'RTA Car', 'Car', '', 4, 'Damru', 'sedan', 'active', 'Primary organization car'),
+               ('veh-alto-car', 'Alto Car', 'Car', '', 4, 'Damru', 'hatchback', 'active', 'Compact organization car'),
+               ('veh-auto-01', 'Auto', 'Auto', '', NULL, 'Damru', 'auto', 'active', 'Organization auto rickshaw')
+               ON CONFLICT (id) DO NOTHING`
+            );
+          }
         }
 
         // Verify required columns in 'users' table (permissions and profile_photo)
@@ -283,6 +424,14 @@ const dbAdapter = {
           console.log('✅ Column "profile_photo" added to users table.');
         }
 
+        // Verify cross-module vehicle/trip link columns in PostgreSQL
+        await dbInstance.query('ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS default_driver_user_id VARCHAR(36) REFERENCES users(id) ON DELETE SET NULL;');
+        await dbInstance.query('ALTER TABLE trips ADD COLUMN IF NOT EXISTS season_id VARCHAR(36) REFERENCES seasons(id) ON DELETE SET NULL;');
+        await dbInstance.query('ALTER TABLE trips ADD COLUMN IF NOT EXISTS driver_user_id VARCHAR(36) REFERENCES users(id) ON DELETE SET NULL;');
+        await dbInstance.query('CREATE INDEX IF NOT EXISTS idx_trips_customer ON trips(customer_id);');
+        await dbInstance.query('CREATE INDEX IF NOT EXISTS idx_trips_season ON trips(season_id);');
+        await dbInstance.query('CREATE INDEX IF NOT EXISTS idx_trips_driver_user ON trips(driver_user_id);');
+
         // Alter entries check constraint for PostgreSQL
         try {
           console.log('🔄 Checking/updating entries check constraint for "Minute" support...');
@@ -297,6 +446,11 @@ const dbAdapter = {
         throw err;
       }
     }
+    })().catch((err) => {
+      initPromise = null;
+      throw err;
+    });
+    return initPromise;
   },
 
   // Database helper methods wrapping commands
@@ -346,6 +500,46 @@ const dbAdapter = {
           .catch(err => reject(err));
       }
     });
+  },
+
+  withTransaction: async (fn) => {
+    if (DB_TYPE === 'sqlite') {
+      const tx = {
+        query: dbAdapter.query,
+        get: dbAdapter.get,
+        run: dbAdapter.run,
+      };
+      await dbAdapter.run('BEGIN TRANSACTION');
+      try {
+        const result = await fn(tx);
+        await dbAdapter.run('COMMIT');
+        return result;
+      } catch (err) {
+        await dbAdapter.run('ROLLBACK').catch(() => {});
+        throw err;
+      }
+    } else {
+      const client = await dbInstance.connect();
+      const tx = {
+        query: async (sql, params = []) => (await client.query(translateQuery(sql), params)).rows,
+        get: async (sql, params = []) => (await client.query(translateQuery(sql), params)).rows[0] || null,
+        run: async (sql, params = []) => {
+          const res = await client.query(translateQuery(sql), params);
+          return { id: null, changes: res.rowCount };
+        },
+      };
+      try {
+        await client.query('BEGIN');
+        const result = await fn(tx);
+        await client.query('COMMIT');
+        return result;
+      } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw err;
+      } finally {
+        client.release();
+      }
+    }
   }
 };
 
