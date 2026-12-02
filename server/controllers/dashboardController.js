@@ -34,13 +34,10 @@ exports.getDashboardSummary = async (req, res) => {
     const today = new Date().toISOString().split('T')[0];
 
     const [
-      revenueRes,
-      collectionsRes,
+      entryStats,
+      payStats,
       customersCount,
-      entriesCount,
       activeSeason,
-      todayRevenue,
-      todayCollections,
       breakdown,
       collectionsTrend,
       revenueTrend,
@@ -49,19 +46,23 @@ exports.getDashboardSummary = async (req, res) => {
       vehRes,
       byVehRows,
     ] = await Promise.all([
-      db.get(`SELECT COALESCE(SUM(total_amount),0) as total FROM entries${entryFilter.where}`, entryFilter.params),
-      db.get(`SELECT COALESCE(SUM(amount),0) as total FROM payments${payFilter.where}`, payFilter.params),
-      db.get('SELECT COUNT(*) as count FROM customers WHERE status = ?', ['active']),
-      db.get(`SELECT COUNT(*) as count FROM entries${entryFilter.where}`, entryFilter.params),
-      db.get("SELECT * FROM seasons WHERE status = 'Active' ORDER BY created_at DESC LIMIT 1"),
       db.get(
-        `SELECT COALESCE(SUM(total_amount),0) as total FROM entries WHERE entry_date = ?${entryFilter.and}`,
+        `SELECT
+          COALESCE(SUM(total_amount), 0) as total_revenue,
+          COUNT(*) as entries_count,
+          COALESCE(SUM(CASE WHEN entry_date = ? THEN total_amount ELSE 0 END), 0) as today_revenue
+         FROM entries${entryFilter.where}`,
         [today, ...entryFilter.params]
       ),
       db.get(
-        `SELECT COALESCE(SUM(amount),0) as total FROM payments WHERE payment_date = ?${payFilter.and}`,
+        `SELECT
+          COALESCE(SUM(amount), 0) as total_collections,
+          COALESCE(SUM(CASE WHEN payment_date = ? THEN amount ELSE 0 END), 0) as today_collections
+         FROM payments${payFilter.where}`,
         [today, ...payFilter.params]
       ),
+      db.get('SELECT COUNT(*) as count FROM customers WHERE status = ?', ['active']),
+      db.get("SELECT * FROM seasons WHERE status = 'Active' ORDER BY created_at DESC LIMIT 1"),
       db.query(
         `SELECT entry_type, COALESCE(SUM(total_amount),0) as total, COUNT(*) as count FROM entries${entryFilter.where} GROUP BY entry_type`,
         entryFilter.params
@@ -75,13 +76,22 @@ exports.getDashboardSummary = async (req, res) => {
         entryFilter.params
       ),
       db.query(
-        `SELECT * FROM (
-          SELECT c.id, c.name, c.phone, c.village, c.status,
-            (SELECT COALESCE(SUM(total_amount),0) FROM entries WHERE customer_id = c.id${entryFilter.and}) as revenue,
-            (SELECT COALESCE(SUM(amount),0) FROM payments WHERE customer_id = c.id${payFilter.and}) as paid
-          FROM customers c
-        ) sub WHERE sub.status = 'active'
-        ORDER BY (sub.revenue - sub.paid) DESC LIMIT 5`,
+        `SELECT c.id, c.name, c.phone, c.village, c.status,
+           COALESCE(e.rev, 0) as revenue,
+           COALESCE(p.pd, 0) as paid
+         FROM customers c
+         LEFT JOIN (
+           SELECT customer_id, COALESCE(SUM(total_amount), 0) as rev
+           FROM entries${entryFilter.where}
+           GROUP BY customer_id
+         ) e ON e.customer_id = c.id
+         LEFT JOIN (
+           SELECT customer_id, COALESCE(SUM(amount), 0) as pd
+           FROM payments${payFilter.where}
+           GROUP BY customer_id
+         ) p ON p.customer_id = c.id
+         WHERE c.status = 'active'
+         ORDER BY (COALESCE(e.rev, 0) - COALESCE(p.pd, 0)) DESC LIMIT 5`,
         [...entryFilter.params, ...payFilter.params]
       ),
       db.query(
@@ -106,8 +116,8 @@ exports.getDashboardSummary = async (req, res) => {
       ).catch(() => []),
     ]);
 
-    const revenue = Number(revenueRes?.total) || 0;
-    const collections = Number(collectionsRes?.total) || 0;
+    const revenue = Number(entryStats?.total_revenue) || 0;
+    const collections = Number(payStats?.total_collections) || 0;
     const outstanding = revenue - collections;
 
     const topOutstandingCustomers = topCustomersRaw.map(tc => {
@@ -142,12 +152,12 @@ exports.getDashboardSummary = async (req, res) => {
         totalRevenue: revenue,
         totalCollections: collections,
         outstandingBalance: outstanding,
-        customersCount: customersCount?.count || 0,
-        entriesCount: entriesCount?.count || 0,
+        customersCount: Number(customersCount?.count) || 0,
+        entriesCount: Number(entryStats?.entries_count) || 0,
       },
       today: {
-        revenue: Number(todayRevenue?.total) || 0,
-        collections: Number(todayCollections?.total) || 0,
+        revenue: Number(entryStats?.today_revenue) || 0,
+        collections: Number(payStats?.today_collections) || 0,
       },
       activeSeason,
       breakdown,

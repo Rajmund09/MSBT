@@ -195,20 +195,37 @@ export default function Dashboard() {
   }, []);
 
   useEffect(() => {
-    setLoading(true);
-    const params = {};
-    if (selectedSeasonId) params.seasonId = selectedSeasonId;
-    if (periodMode === "month" && periodMonth) params.month = periodMonth;
-    if (periodMode === "year" && periodYear) params.year = periodYear;
-    api.getDashboard(params)
-      .then(d => {
+    let cancelled = false;
+    const loadDashboard = async (attempt = 0) => {
+      if (attempt === 0) {
+        setLoading(true);
+        setError(null);
+      }
+      const params = {};
+      if (selectedSeasonId) params.seasonId = selectedSeasonId;
+      if (periodMode === "month" && periodMonth) params.month = periodMonth;
+      if (periodMode === "year" && periodYear) params.year = periodYear;
+      try {
+        const d = await api.getDashboard(params);
+        if (cancelled) return;
         setData(d);
         setLoading(false);
         setScrambling(true);
-        // Keep scrambling active for the animation duration after data arrives
         setTimeout(() => setScrambling(false), 700);
-      })
-      .catch(err => { setError(err.message); setLoading(false); });
+      } catch (err) {
+        if (cancelled) return;
+        if (attempt < 1 && (!err?.status || err.status >= 500)) {
+          setTimeout(() => {
+            if (!cancelled) loadDashboard(attempt + 1);
+          }, 600);
+          return;
+        }
+        setError(err.message);
+        setLoading(false);
+      }
+    };
+    loadDashboard();
+    return () => { cancelled = true; };
   }, [selectedSeasonId, periodMode, periodMonth, periodYear]);
 
   if (loading && !data) {

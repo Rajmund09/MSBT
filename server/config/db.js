@@ -17,9 +17,9 @@ if (DB_TYPE === 'postgres') {
   dbInstance = new Pool({
     connectionString: process.env.DATABASE_URL,
     ssl: { rejectUnauthorized: false },
-    max: isServerless ? 8 : 10, // Allow parallel Promise.all queries in serverless without socket queuing
-    idleTimeoutMillis: isServerless ? 15000 : 30000, // Close idle clients fast in serverless (15s)
-    connectionTimeoutMillis: 5000,
+    max: isServerless ? 2 : 10, // Keep per-lambda pool <= 2 so concurrent Vercel functions don't exhaust Supabase pooler
+    idleTimeoutMillis: isServerless ? 10000 : 30000,
+    connectionTimeoutMillis: 10000,
   });
 
   // Lifecycle Event Logging
@@ -43,11 +43,44 @@ const translateQuery = (sql) => {
   let counter = 1;
   // Replace ? with $1, $2, ...
   let translated = sql.replace(/\?/g, () => `$${counter++}`);
-  // Replace SQLite strftime('%Y-%m', date) with PostgreSQL TO_CHAR(date, 'YYYY-MM')
-  translated = translated.replace(/strftime\((['"]%Y-%m['"])\s*,\s*([^)]+)\)/gi, "TO_CHAR($2, 'YYYY-MM')");
-  // Replace SQLite strftime('%Y', date) with PostgreSQL TO_CHAR(date, 'YYYY')
-  translated = translated.replace(/strftime\((['"]%Y['"])\s*,\s*([^)]+)\)/gi, "TO_CHAR($2, 'YYYY')");
+  // Replace SQLite strftime('%Y-%m', date) with PostgreSQL TO_CHAR((date)::date, 'YYYY-MM')
+  translated = translated.replace(/strftime\((['"]%Y-%m['"])\s*,\s*([^)]+)\)/gi, "TO_CHAR(($2)::date, 'YYYY-MM')");
+  // Replace SQLite strftime('%Y', date) with PostgreSQL TO_CHAR((date)::date, 'YYYY')
+  translated = translated.replace(/strftime\((['"]%Y['"])\s*,\s*([^)]+)\)/gi, "TO_CHAR(($2)::date, 'YYYY')");
   return translated;
+};
+
+const isTransientPgError = (err) => {
+  if (!err) return false;
+  const msg = String(err.message || '').toLowerCase();
+  const code = String(err.code || '');
+  return (
+    code === '53300' ||
+    code.startsWith('08') ||
+    msg.includes('maxclientsinsessionmode') ||
+    msg.includes('max clients reached') ||
+    msg.includes('too many clients') ||
+    msg.includes('remaining connection slots') ||
+    msg.includes('timeout exceeded') ||
+    msg.includes('connection terminated') ||
+    msg.includes('econnreset') ||
+    msg.includes('etimedout')
+  );
+};
+
+const executePgWithRetry = async (pgSQL, params = [], maxRetries = 3) => {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await dbInstance.query(pgSQL, params);
+    } catch (err) {
+      if (attempt < maxRetries && isTransientPgError(err)) {
+        const delayMs = 150 * Math.pow(2, attempt) + Math.floor(Math.random() * 80);
+        await new Promise((r) => setTimeout(r, delayMs));
+        continue;
+      }
+      throw err;
+    }
+  }
 };
 
 // Helper to ensure Vehicle & Trip tables and initial fleet exist across SQLite & PostgreSQL
@@ -463,7 +496,7 @@ const dbAdapter = {
         });
       } else {
         const pgSQL = translateQuery(sql);
-        dbInstance.query(pgSQL, params)
+        executePgWithRetry(pgSQL, params)
           .then(res => resolve(res.rows))
           .catch(err => reject(err));
       }
@@ -479,7 +512,7 @@ const dbAdapter = {
         });
       } else {
         const pgSQL = translateQuery(sql);
-        dbInstance.query(pgSQL, params)
+        executePgWithRetry(pgSQL, params)
           .then(res => resolve(res.rows[0] || null))
           .catch(err => reject(err));
       }
@@ -495,7 +528,7 @@ const dbAdapter = {
         });
       } else {
         const pgSQL = translateQuery(sql);
-        dbInstance.query(pgSQL, params)
+        executePgWithRetry(pgSQL, params)
           .then(res => resolve({ id: null, changes: res.rowCount }))
           .catch(err => reject(err));
       }
