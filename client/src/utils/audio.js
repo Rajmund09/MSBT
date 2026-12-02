@@ -93,3 +93,41 @@ export const playCinematicImpact = () => {
     console.error("Audio playback failed", err);
   }
 };
+
+/**
+ * Crisp Paytm / Duolingo inspired two-note ascending success chime.
+ */
+export const playSuccessChime = () => {
+  if (typeof window === "undefined") return;
+  try {
+    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContext) return;
+    const ctx = new AudioContext();
+    if (ctx.state === "suspended") {
+      ctx.resume().catch(() => {});
+    }
+
+    const t = ctx.currentTime;
+    const notes = [
+      { freq: 587.33, start: 0, dur: 0.14 },     // D5
+      { freq: 880.0, start: 0.09, dur: 0.28 },   // A5
+      { freq: 1174.66, start: 0.17, dur: 0.34 }, // D6 sparkle
+    ];
+
+    notes.forEach(({ freq, start, dur }) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(freq, t + start);
+      gain.gain.setValueAtTime(0.0001, t + start);
+      gain.gain.linearRampToValueAtTime(0.11, t + start + 0.018);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + start + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t + start);
+      osc.stop(t + start + dur + 0.02);
+    });
+  } catch (_) {
+    // Audio is strictly optional
+  }
+};

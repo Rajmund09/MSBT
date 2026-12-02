@@ -100,7 +100,10 @@ export const api = {
   getAuditLogs: () => get('/api/dashboard/audit'),
 
   // Customers
-  getCustomers: (seasonId) => get(`/api/customers${seasonId ? `?seasonId=${seasonId}` : ''}`),
+  getCustomers: (seasonIdOrParams) =>
+    typeof seasonIdOrParams === 'object' && seasonIdOrParams !== null
+      ? get('/api/customers', seasonIdOrParams)
+      : get(`/api/customers${seasonIdOrParams ? `?seasonId=${seasonIdOrParams}` : ''}`),
   getCustomer: (id) => get(`/api/customers/${id}`),
   createCustomer: (body) => post('/api/customers', body),
   updateCustomer: (id, body) => put(`/api/customers/${id}`, body),
@@ -108,6 +111,7 @@ export const api = {
 
   // Seasons
   getSeasons: () => get('/api/seasons'),
+  getSeasonPeriods: () => get('/api/seasons/periods'),
   createSeason: (body) => post('/api/seasons', body),
   updateSeasonStatus: (id, body) => put(`/api/seasons/${id}/status`, body),
   deleteSeason: (id) => del(`/api/seasons/${id}`),
@@ -129,4 +133,22 @@ export const api = {
   createTask: (body) => post('/api/tasks', body),
   updateTask: (id, body) => put(`/api/tasks/${id}`, body),
   deleteTask: (id) => del(`/api/tasks/${id}`),
+
+  // Vehicles & Trips
+  getVehicles: () => get('/api/vehicles'),
+  createVehicle: (body) => post('/api/vehicles', body),
+  updateVehicle: (id, body) => put(`/api/vehicles/${id}`, body),
+  getTripSummary: (params) => get('/api/vehicles/trips/summary', params),
+  getTrips: (params) => get('/api/vehicles/trips', params),
+  getVehicleDriverStats: () => get('/api/vehicles/stats/drivers'),
+  getVehiclePeriodStats: () => get('/api/vehicles/stats/periods'),
+  getTrip: (id) => get(`/api/vehicles/trips/${id}`),
+  createTrip: (body) => post('/api/vehicles/trips', body),
+  updateTrip: (id, body) => put(`/api/vehicles/trips/${id}`, body),
+  generateTripBill: (id) => post(`/api/vehicles/trips/${id}/generate-bill`, {}),
+  recordTripPayment: (id, body) => post(`/api/vehicles/trips/${id}/payments`, body),
+  deleteTrip: (id) => del(`/api/vehicles/trips/${id}`),
+  reverseGeocode: (lat, lon) => get('/api/vehicles/reverse-geocode', { lat, lon }),
+  searchPlaces: (q) => get('/api/vehicles/places', { q }),
+  estimateTripDistance: (params) => get('/api/vehicles/distance', params),
 };
