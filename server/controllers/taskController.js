@@ -138,10 +138,27 @@ exports.getCalendarEvents = async (req, res) => {
       [startDate, endDate]
     );
 
+    // 4. Fetch vehicle trips in date range
+    let trips = [];
+    try {
+      trips = await db.query(
+        `SELECT t.id, t.bill_number, t.customer_name, t.customer_id, t.vehicle_name, t.vehicle_type,
+          t.driver_name, t.trip_date, t.trip_time, t.from_location, t.to_location,
+          t.final_amount, t.amount_paid, t.remaining_balance, t.payment_status
+         FROM trips t
+         WHERE t.trip_date BETWEEN ? AND ?
+         ORDER BY t.trip_date ASC, t.created_at ASC`,
+        [startDate, endDate]
+      );
+    } catch (_) {
+      trips = [];
+    }
+
     res.json({
       tasks,
       payments,
-      entries
+      entries,
+      trips
     });
   } catch (err) {
     handleControllerError(req, res, err, 'Get calendar events');

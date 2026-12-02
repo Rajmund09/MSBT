@@ -34,22 +34,107 @@ exports.getAllSeasons = async (req, res) => {
   try {
     const seasons = await db.query('SELECT * FROM seasons ORDER BY created_at DESC');
     
-    // Supplement each season with basic metrics (revenue and collections within that season)
+    // Supplement each season with entries, payments, and optional linked vehicle trips
     const detailedSeasons = await Promise.all(seasons.map(async (s) => {
       const entrySum = await db.get('SELECT SUM(total_amount) as total FROM entries WHERE season_id = ?', [s.id]);
       const paymentSum = await db.get('SELECT SUM(amount) as total FROM payments WHERE season_id = ?', [s.id]);
-      
+      let vehicleTrips = { count: 0, revenue: 0, collected: 0, outstanding: 0 };
+      try {
+        const tripRow = await db.get(
+          'SELECT COUNT(*) as trip_count, COALESCE(SUM(final_amount), 0) as rev, COALESCE(SUM(amount_paid), 0) as col, COALESCE(SUM(remaining_balance), 0) as rem FROM trips WHERE season_id = ?',
+          [s.id]
+        );
+        if (tripRow) {
+          vehicleTrips = {
+            count: Number(tripRow.trip_count) || 0,
+            revenue: Number(tripRow.rev) || 0,
+            collected: Number(tripRow.col) || 0,
+            outstanding: Number(tripRow.rem) || 0,
+          };
+        }
+      } catch (_) {}
+
       return {
         ...s,
-        revenue: entrySum.total || 0,
-        payments: paymentSum.total || 0,
-        outstanding: (entrySum.total || 0) - (paymentSum.total || 0)
+        revenue: Number(entrySum?.total) || 0,
+        payments: Number(paymentSum?.total) || 0,
+        outstanding: (Number(entrySum?.total) || 0) - (Number(paymentSum?.total) || 0),
+        vehicleTrips,
       };
     }));
 
     res.json(detailedSeasons);
   } catch (err) {
     handleControllerError(req, res, err, 'Fetch seasons');
+  }
+};
+
+exports.getPeriodSummary = async (req, res) => {
+  try {
+    const [entryMonths, payMonths, tripMonths, entryYears, payYears, tripYears] = await Promise.all([
+      db.query("SELECT strftime('%Y-%m', entry_date) as period, COALESCE(SUM(total_amount),0) as total, COUNT(*) as count FROM entries GROUP BY period"),
+      db.query("SELECT strftime('%Y-%m', payment_date) as period, COALESCE(SUM(amount),0) as total FROM payments GROUP BY period"),
+      db.query("SELECT strftime('%Y-%m', trip_date) as period, COUNT(*) as trip_count, COALESCE(SUM(final_amount),0) as rev, COALESCE(SUM(amount_paid),0) as col, COALESCE(SUM(remaining_balance),0) as rem FROM trips GROUP BY period").catch(() => []),
+      db.query("SELECT strftime('%Y', entry_date) as period, COALESCE(SUM(total_amount),0) as total, COUNT(*) as count FROM entries GROUP BY period"),
+      db.query("SELECT strftime('%Y', payment_date) as period, COALESCE(SUM(amount),0) as total FROM payments GROUP BY period"),
+      db.query("SELECT strftime('%Y', trip_date) as period, COUNT(*) as trip_count, COALESCE(SUM(final_amount),0) as rev, COALESCE(SUM(amount_paid),0) as col, COALESCE(SUM(remaining_balance),0) as rem FROM trips GROUP BY period").catch(() => []),
+    ]);
+
+    const mergePeriods = (entriesArr, payArr, tripsArr) => {
+      const map = new Map();
+      const touch = (p) => {
+        if (!p) return null;
+        if (!map.has(p)) {
+          map.set(p, {
+            period: p,
+            entryRevenue: 0,
+            entryCount: 0,
+            entryPayments: 0,
+            tripCount: 0,
+            vehicleRevenue: 0,
+            vehicleCollected: 0,
+            vehicleOutstanding: 0,
+          });
+        }
+        return map.get(p);
+      };
+      entriesArr.forEach((r) => {
+        const item = touch(r.period);
+        if (item) {
+          item.entryRevenue = Number(r.total) || 0;
+          item.entryCount = Number(r.count) || 0;
+        }
+      });
+      payArr.forEach((r) => {
+        const item = touch(r.period);
+        if (item) item.entryPayments = Number(r.total) || 0;
+      });
+      tripsArr.forEach((r) => {
+        const item = touch(r.period);
+        if (item) {
+          item.tripCount = Number(r.trip_count) || 0;
+          item.vehicleRevenue = Number(r.rev) || 0;
+          item.vehicleCollected = Number(r.col) || 0;
+          item.vehicleOutstanding = Number(r.rem) || 0;
+        }
+      });
+      return Array.from(map.values())
+        .map((row) => ({
+          ...row,
+          entryOutstanding: Math.max(0, row.entryRevenue - row.entryPayments),
+          totalRevenue: row.entryRevenue + row.vehicleRevenue,
+          totalCollected: row.entryPayments + row.vehicleCollected,
+          totalOutstanding: Math.max(0, row.entryRevenue - row.entryPayments) + row.vehicleOutstanding,
+        }))
+        .sort((a, b) => String(b.period).localeCompare(String(a.period)));
+    };
+
+    res.json({
+      monthly: mergePeriods(entryMonths, payMonths, tripMonths),
+      yearly: mergePeriods(entryYears, payYears, tripYears),
+    });
+  } catch (err) {
+    handleControllerError(req, res, err, 'Fetch monthly and yearly summaries');
   }
 };
 
@@ -97,6 +182,9 @@ exports.deleteSeason = async (req, res) => {
 
     // Begin transaction for safety, though node-sqlite3 handles sequential execution
     await db.run('BEGIN TRANSACTION');
+
+    // Preserve vehicle trips while detaching deleted season_id
+    await db.run('UPDATE trips SET season_id = NULL WHERE season_id = ?', [id]).catch(() => {});
 
     // Delete related entries and payments
     await db.run('DELETE FROM payments WHERE season_id = ?', [id]);

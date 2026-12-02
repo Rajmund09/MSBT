@@ -103,9 +103,42 @@ exports.getAllCustomers = async (req, res) => {
       ORDER BY a.created_at DESC
     `);
 
+    // Bulk query vehicle trip sums for all customers
+    let vehicleTripSums = [];
+    try {
+      if (seasonId) {
+        vehicleTripSums = await db.query(`
+          SELECT
+            customer_id,
+            COUNT(*) as trip_count,
+            COALESCE(SUM(final_amount), 0) as vehicle_revenue,
+            COALESCE(SUM(amount_paid), 0) as vehicle_paid,
+            COALESCE(SUM(remaining_balance), 0) as vehicle_outstanding
+          FROM trips
+          WHERE customer_id IS NOT NULL AND season_id = ?
+          GROUP BY customer_id
+        `, [seasonId]);
+      } else {
+        vehicleTripSums = await db.query(`
+          SELECT
+            customer_id,
+            COUNT(*) as trip_count,
+            COALESCE(SUM(final_amount), 0) as vehicle_revenue,
+            COALESCE(SUM(amount_paid), 0) as vehicle_paid,
+            COALESCE(SUM(remaining_balance), 0) as vehicle_outstanding
+          FROM trips
+          WHERE customer_id IS NOT NULL
+          GROUP BY customer_id
+        `);
+      }
+    } catch (_) {
+      vehicleTripSums = [];
+    }
+
     // Create lookup maps for fast O(1) in-memory resolution
     const entryMap = new Map(entrySums.map(item => [item.customer_id, item]));
     const paymentMap = new Map(paymentSums.map(item => [item.customer_id, item.total_paid]));
+    const vehicleTripMap = new Map(vehicleTripSums.map(item => [item.customer_id, item]));
     
     const seasonsMap = new Map();
     customerSeasons.forEach(item => {
@@ -129,6 +162,12 @@ exports.getAllCustomers = async (req, res) => {
       const totalPaid = Number(paymentMap.get(c.id)) || 0;
       const outstanding = totalRevenue - totalPaid;
 
+      const vData = vehicleTripMap.get(c.id) || {};
+      const vehicleTripsCount = Number(vData.trip_count) || 0;
+      const vehicleRevenue = Number(vData.vehicle_revenue) || 0;
+      const vehiclePaid = Number(vData.vehicle_paid) || 0;
+      const vehicleOutstanding = Number(vData.vehicle_outstanding) || 0;
+
       const qTrips = Number(entryData.total_trips) || 0;
       const qMinutes = Number(entryData.total_minutes) || 0;
       const qHours = Number(entryData.total_hours) || 0;
@@ -142,6 +181,7 @@ exports.getAllCustomers = async (req, res) => {
       if (totalTrips > 0) facilityDetails.push(`${totalTrips} Trip(s)`);
       if (totalMinutes > 0) facilityDetails.push(`${totalMinutes} Minute(s)`);
       if (totalTrades > 0) facilityDetails.push(`${totalTrades} Trade(s)`);
+      if (vehicleTripsCount > 0) facilityDetails.push(`${vehicleTripsCount} Vehicle Trip(s)`);
       const facilityDetailsStr = facilityDetails.length > 0 ? facilityDetails.join(' | ') : 'None';
 
       const customerSeasonNames = seasonsMap.get(c.id)?.join(', ') || 'None';
@@ -152,6 +192,10 @@ exports.getAllCustomers = async (req, res) => {
         totalRevenue,
         totalPaid,
         outstanding,
+        vehicleTripsCount,
+        vehicleRevenue,
+        vehiclePaid,
+        vehicleOutstanding,
         facilityDetails: facilityDetailsStr,
         lastEditedBy,
         seasonName: customerSeasonNames,
@@ -225,6 +269,29 @@ exports.getCustomerById = async (req, res) => {
     const totalPaid = payments.reduce((acc, curr) => acc + (Number(curr.amount) || 0), 0);
     const outstanding = totalRevenue - totalPaid;
 
+    // Linked Vehicle Trips (by customer_id or fallback exact name match when unlinked)
+    let vehicleTrips = [];
+    let vehicleSummary = { totalTrips: 0, totalRevenue: 0, totalPaid: 0, outstanding: 0 };
+    try {
+      vehicleTrips = await db.query(
+        `SELECT t.*, v.visual_key, s.name as season_name
+         FROM trips t
+         LEFT JOIN vehicles v ON t.vehicle_id = v.id
+         LEFT JOIN seasons s ON t.season_id = s.id
+         WHERE t.customer_id = ? OR (t.customer_id IS NULL AND LOWER(TRIM(t.customer_name)) = LOWER(TRIM(?)))
+         ORDER BY t.trip_date DESC, t.created_at DESC`,
+        [id, customer.name]
+      );
+      vehicleSummary = {
+        totalTrips: vehicleTrips.length,
+        totalRevenue: vehicleTrips.reduce((s, t) => s + (Number(t.final_amount) || 0), 0),
+        totalPaid: vehicleTrips.reduce((s, t) => s + (Number(t.amount_paid) || 0), 0),
+        outstanding: vehicleTrips.reduce((s, t) => s + (Number(t.remaining_balance) || 0), 0),
+      };
+    } catch (_) {
+      vehicleTrips = [];
+    }
+
     res.json({
       customer,
       summary: {
@@ -232,7 +299,9 @@ exports.getCustomerById = async (req, res) => {
         totalPaid,
         outstanding
       },
-      ledger
+      ledger,
+      vehicleTrips,
+      vehicleSummary,
     });
 
   } catch (err) {
@@ -280,7 +349,8 @@ exports.deleteCustomer = async (req, res) => {
       return res.status(404).json({ error: 'Customer not found' });
     }
 
-    // Permanently delete all related records
+    // Permanently delete all related records (unlink trips rather than destroying historical vehicle bills)
+    await db.run('UPDATE trips SET customer_id = NULL WHERE customer_id = ?', [id]).catch(() => {});
     await db.run('DELETE FROM entries WHERE customer_id = ?', [id]);
     await db.run('DELETE FROM payments WHERE customer_id = ?', [id]);
     await db.run('DELETE FROM customers WHERE id = ?', [id]);

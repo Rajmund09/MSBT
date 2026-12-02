@@ -184,6 +184,9 @@ exports.hardDeleteUser = async (req, res) => {
     if (!user) return res.status(404).json({ error: 'User not found' });
     if (user.role === 'Owner') return res.status(400).json({ error: 'Cannot delete the Owner account' });
 
+    await db.run('UPDATE vehicles SET default_driver_user_id = NULL WHERE default_driver_user_id = ?', [id]).catch(() => {});
+    await db.run('UPDATE trips SET driver_user_id = NULL WHERE driver_user_id = ?', [id]).catch(() => {});
+    await db.run('UPDATE trips SET created_by = NULL WHERE created_by = ?', [id]).catch(() => {});
     await db.run('DELETE FROM users WHERE id = ?', [id]);
 
     await db.run(
