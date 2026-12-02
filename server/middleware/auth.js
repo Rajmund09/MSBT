@@ -40,9 +40,14 @@ async function verifyToken(req, res, next) {
     return res.status(401).json({ error: 'Access Denied: No Token Provided' });
   }
 
+  let verified;
   try {
-    const verified = jwt.verify(token, JWT_SECRET);
-    
+    verified = jwt.verify(token, JWT_SECRET);
+  } catch (err) {
+    return res.status(403).json({ error: 'Access Denied: Invalid or Expired Token' });
+  }
+
+  try {
     // Fetch both status & permissions in a single query so requirePermission needs zero extra DB trips
     const user = await getVerifiedUserRecord(verified.id);
     if (!user) {
@@ -55,8 +60,9 @@ async function verifyToken(req, res, next) {
     req.user = verified; // { id, username, role, name }
     req.userPermissionsRaw = user.permissions || null;
     next();
-  } catch (err) {
-    res.status(403).json({ error: 'Access Denied: Invalid or Expired Token' });
+  } catch (dbErr) {
+    console.error('❌ [Auth Middleware] DB lookup error during token verification:', dbErr.message);
+    res.status(503).json({ error: 'Database temporarily unavailable. Please retry in a moment.' });
   }
 }
 

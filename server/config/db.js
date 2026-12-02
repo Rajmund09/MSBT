@@ -365,7 +365,11 @@ const dbAdapter = {
       });
     } else if (DB_TYPE === 'postgres') {
       const isServerless = !!process.env.VERCEL;
-      const maxRetries = isServerless ? 3 : 1; // Retry up to 3 times in serverless
+      // Skip unnecessary cold-start handshake/DDL audits in serverless so incoming API requests don't compete for pool slots
+      if (isServerless) {
+        return;
+      }
+      const maxRetries = 1;
       let attempt = 0;
       let connected = false;
 
