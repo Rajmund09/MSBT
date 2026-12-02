@@ -15,6 +15,7 @@ const entryRoutes = require('./routes/entries');
 const paymentRoutes = require('./routes/payments');
 const dashboardRoutes = require('./routes/dashboard');
 const taskRoutes = require('./routes/tasks');
+const vehicleRoutes = require('./routes/vehicles');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -61,6 +62,7 @@ app.use('/api/entries', entryRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/tasks', taskRoutes);
+app.use('/api/vehicles', vehicleRoutes);
 
 // Health Check API
 app.get('/api/health', (req, res) => {
