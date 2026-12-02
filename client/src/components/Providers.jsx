@@ -11,6 +11,7 @@ import { InteractionProvider, useInteraction } from "@/contexts/InteractionConte
 import Loader from "./Loader";
 import FloatingNav from "./FloatingNav";
 import TopLogo from "./TopLogo";
+import PixelTransition from "./PixelTransition";
 
 import AccountDropdown from "./AccountDropdown";
 import dynamic from "next/dynamic";
@@ -89,19 +90,23 @@ function AppShell({ children }) {
           <FloatingNav />
 
           <AccountDropdown />
-          <motion.div
-            key={pathname}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 0.16, ease: "easeOut" }}
-            className="min-h-screen flex flex-col w-full"
-            style={{
-              paddingTop: 'clamp(5rem, 10vw, 8rem)',
-              paddingBottom: 'calc(clamp(5.5rem, 10vw, 8rem) + env(safe-area-inset-bottom, 0px))',
-            }}
-          >
-            {children}
-          </motion.div>
+          <AnimatePresence mode="popLayout" initial={true}>
+            <motion.div
+              key={pathname}
+              initial={{ opacity: 0, scale: 0.98 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 1.02 }}
+              transition={{ duration: 1.0, ease: [0.22, 1, 0.36, 1] }}
+              className="min-h-screen flex flex-col w-full"
+              style={{
+                paddingTop: 'clamp(5rem, 10vw, 8rem)',
+                paddingBottom: 'calc(clamp(5.5rem, 10vw, 8rem) + env(safe-area-inset-bottom, 0px))',
+              }}
+            >
+              <PixelTransition />
+              {children}
+            </motion.div>
+          </AnimatePresence>
         </>
       )}
     </>
