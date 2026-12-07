@@ -122,7 +122,7 @@ The customer phone number is optional (`phone` value defaults to an empty string
   - **Desktop (Hover)**: Displays a lightweight floating tooltip balloon.
   - **Mobile (Touch)**: Displays a bottom-sheet slide-up panel triggered by long-pressing an element.
 - **Warm Alabaster & Midnight Obsidian Themes**: Uses eye-friendly canvas backdrops (`#f6f5f0` warm alabaster linen and `#0a0b10` midnight obsidian) across dark and light modes.
-- **Crisp Pixel Page Transitions & Smooth Scroll**: Preserves the custom 60fps MSBT canvas `PixelTransition` wipe across route changes paired with responsive desktop Lenis inertia (`lerp: 0.16`, `duration: 0.9`) and native touch scrolling on mobile.
+- **Seasonal Pixel & Winter Snow Page Transitions & Smooth Scroll**: Automatically displays compact 60fps transparent crystalline snowflake sprites (`client/public/snow/*.svg`) during winter months (`Nov–Feb`) and re-applies the classic MSBT canvas `PixelTransition` pixel wipe once winter ends, paired with responsive desktop Lenis inertia (`lerp: 0.16`, `duration: 0.9`) and native touch scrolling on mobile.
 - **Mobile-First Compact Workspaces**: Responsive layouts condense dispatch forms, summary grids, and trip cards cleanly on small screens while presenting full multi-column tables and side-by-side panels on laptops.
 - **Data Export Center**: Exports entries dynamically through a wizard supporting Full Exports, Customer-wise Exports, and Season-wise Exports to formatted CSV or Excel files.
 
@@ -139,6 +139,7 @@ The customer phone number is optional (`phone` value defaults to an empty string
 
 ## 🆕 Recent Performance & UX Upgrades
 
+- **❄️ Seasonal Winter Snow Transition (Dec 2026):** Replaced route-change pixel blocks with compact, pre-rotated transparent crystalline snowflake SVGs (`client/public/snow/*.svg`) exclusively during winter months (`Nov–Feb`), automatically re-applying the classic MSBT `PixelTransition` pixel wave once winter ends.
 - **🚛 Vehicle & Trip Management Module (Nov–Dec 2026):** Launched `/vehicles` with fleet management, fixed & per-km trip dispatch, distance lookup, inline payment tracking, printable A4 invoices (`TripInvoiceModal`), GSAP vehicle motion, and bidirectional links across Dashboard, Customers, Calendar, Staff, Seasons, and Analytics (with optional season and Monthly/Yearly period filters).
 - **⚡ End-to-End Online Latency Optimization:** Combined `verifyToken` + permission queries with a 2.5s burst cache, raised Postgres pool `max` to `8`, parallelized controller queries across 7 backend modules via `Promise.all`, eliminated N+1 season queries, and added client `GET` deduplication/10s cache in `api.js` while keeping the signature MSBT `PixelTransition` page animation.
 - **✨ Capsule-Free Editorial UI Cleanup:** Removed decorative status eyebrow pills and pulsing dot badges in headers/cards, standardized status indicators to compact rectangular ERP tags, and polished mobile and desktop workspace alignment.
