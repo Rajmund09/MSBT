@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <g id="fern-arm">
+      <!-- Slender luminous axis -->
+      <line x1="64" y1="62" x2="64" y2="8" stroke="#ffffff" stroke-opacity="0.96" stroke-width="1.8" stroke-linecap="round"/>
+      <!-- 4 tiers of crystalline fern needles -->
+      <path d="M64 50 L58 45 M64 50 L70 45" stroke="#e0f2fe" stroke-opacity="0.9" stroke-width="1.25" stroke-linecap="round"/>
+      <path d="M64 40 L52.5 30.5 M64 40 L75.5 30.5" stroke="#ffffff" stroke-opacity="0.95" stroke-width="1.45" stroke-linecap="round"/>
+      <path d="M58.5 35.5 L58.5 28.5 M69.5 35.5 L69.5 28.5" stroke="#bae6fd" stroke-opacity="0.88" stroke-width="1.05" stroke-linecap="round"/>
+      <path d="M64 29 L51 18.5 M64 29 L77 18.5" stroke="#ffffff" stroke-opacity="0.95" stroke-width="1.45" stroke-linecap="round"/>
+      <path d="M57 23.5 L57 16 M57 23.5 L50.5 24.5 M71 23.5 L71 16 M71 23.5 L77.5 24.5" stroke="#e0f2fe" stroke-opacity="0.85" stroke-width="1.0" stroke-linecap="round"/>
+      <path d="M64 18 L57.5 12.5 M64 18 L70.5 12.5" stroke="#ffffff" stroke-opacity="0.95" stroke-width="1.25" stroke-linecap="round"/>
+      <!-- Sharp tip diamond -->
+      <polygon points="64,6.5 66.8,10.5 64,14.5 61.2,10.5" fill="#ffffff" fill-opacity="0.82"/>
+    </g>
+  </defs>
+
+  <use href="#fern-arm"/>
+  <use href="#fern-arm" transform="rotate(60 64 64)"/>
+  <use href="#fern-arm" transform="rotate(120 64 64)"/>
+  <use href="#fern-arm" transform="rotate(180 64 64)"/>
+  <use href="#fern-arm" transform="rotate(240 64 64)"/>
+  <use href="#fern-arm" transform="rotate(300 64 64)"/>
+
+  <polygon points="64,56 71,60 71,68 64,72 57,68 57,60"
+    fill="#ffffff" fill-opacity="0.28" stroke="#ffffff" stroke-opacity="0.92" stroke-width="1.2" stroke-linejoin="round"/>
+</svg>
